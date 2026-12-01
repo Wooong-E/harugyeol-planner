@@ -23,7 +23,7 @@ const fields: Record<string, Record<string, (value: unknown) => boolean>> = {
     text: value => text(value, 8000),
     photo: value => value === "" || (text(value, 400_040) && /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(value as string)),
   },
-  settings: { theme: value => oneOf(value, ["forest", "indigo", "night"]) },
+  settings: { theme: value => oneOf(value, ["rose", "forest", "indigo", "night"]) },
 };
 export function validatePatch(kind: string, patch: unknown) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch))

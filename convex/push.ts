@@ -4,7 +4,7 @@ import { internal } from "./_generated/api";
 import { mutation, internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { validPushEndpoint, validPushKeys } from "./pushValidation";
-import { nextReminder } from "./reminderTime";
+import { nextReminder, occursOn } from "./reminderTime";
 
 const byRecord = (ctx: MutationCtx, record: Id<"records">) =>
   ctx.db.query("pushJobs").withIndex("by_record", q => q.eq("record", record)).unique();
@@ -103,22 +103,54 @@ export const fire = internalMutation({
 });
 
 export const delivery = internalQuery({
-  args: { owner: v.id("users"), only: v.optional(v.id("pushDevices")), record: v.optional(v.id("records")), date: v.optional(v.string()), at: v.optional(v.number()) },
-  handler: async (ctx, { owner, only, record, date, at }) => {
+  args: { owner: v.id("users"), only: v.optional(v.id("pushDevices")), record: v.optional(v.id("records")), date: v.optional(v.string()), at: v.optional(v.number()), summary: v.optional(v.boolean()) },
+  handler: async (ctx, { owner, only, record, date, at, summary }) => {
+    let title: string | undefined;
     if (record && at !== undefined) {
       const row = await ctx.db.get(record);
       const expected = row?.owner === owner && row.kind === "task" ? nextReminder(row.data, at - 1) : null;
-      if (!expected || expected.at !== at || expected.date !== date) return [];
+      if (!expected || expected.at !== at || expected.date !== date || !row) return { devices: [] };
+      title = typeof row.data.title === "string" ? row.data.title.slice(0, 160) : undefined;
     }
     if (only) {
       const row = await ctx.db.get(only);
-      return row?.owner === owner ? [row] : [];
+      return { devices: row?.owner === owner ? [row] : [] };
     }
-    return await ctx.db.query("pushDevices").withIndex("by_owner", q => q.eq("owner", owner)).take(8);
+    const devices = await ctx.db.query("pushDevices").withIndex("by_owner", q => q.eq("owner", owner)).take(8);
+    if (!devices.length) return { devices };
+    if (summary && date) {
+      const tasks = await ctx.db.query("records").withIndex("by_owner_kind", q => q.eq("owner", owner).eq("kind", "task")).collect();
+      return { devices, count: tasks.filter(({ data }) => occursOn(data, date) && !data.done?.includes(date)).length };
+    }
+    return { devices, title };
   },
 });
 
 export const expire = internalMutation({
   args: { id: v.id("pushDevices") },
   handler: async (ctx, { id }) => { if (await ctx.db.get(id)) await ctx.db.delete(id); },
+});
+export const refreshReminders = internalMutation({
+  args: { cursor: v.optional(v.string()) },
+  handler: async (ctx, { cursor }) => {
+    const batch = await ctx.db.query("users").paginate({ cursor: cursor ?? null, numItems: 32 });
+    for (const user of batch.page) {
+      const device = await ctx.db.query("pushDevices").withIndex("by_owner", q => q.eq("owner", user._id)).first();
+      if (device) await ctx.scheduler.runAfter(0, internal.push.backfill, { owner: user._id, cursor: null });
+    }
+    if (!batch.isDone) await ctx.scheduler.runAfter(0, internal.push.refreshReminders, { cursor: batch.continueCursor });
+  },
+});
+
+export const dailySummaries = internalMutation({
+  args: { slot: v.union(v.literal("08:00"), v.literal("21:00")), date: v.optional(v.string()), cursor: v.optional(v.string()) },
+  handler: async (ctx, { slot, date, cursor }) => {
+    const key = date ?? new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+    const batch = await ctx.db.query("users").paginate({ cursor: cursor ?? null, numItems: 32 });
+    for (const user of batch.page) {
+      const device = await ctx.db.query("pushDevices").withIndex("by_owner", q => q.eq("owner", user._id)).first();
+      if (device) await ctx.scheduler.runAfter(0, internal.pushSender.send, { owner: user._id, date: key, summary: true, tag: key + "-" + slot });
+    }
+    if (!batch.isDone) await ctx.scheduler.runAfter(0, internal.push.dailySummaries, { slot, date: key, cursor: batch.continueCursor });
+  },
 });

@@ -1,12 +1,21 @@
 import { test, expect } from "@playwright/test";
 
+async function openDetailedTask(page) {
+  await page.locator(".day-cell[aria-pressed=true]").click();
+  await page.getByRole("button", { name: "상세 설정", exact: true }).click();
+}
+async function closeDay(page) {
+  await page.getByRole("button", { name: "날짜 닫기", exact: true }).click();
+}
+
 test("repeat, completion per date, persistence and individual exclusion", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "새 일정" }).click();
+  await openDetailedTask(page);
   await page.getByLabel("일정 제목").fill("오후 7시 토익 복습");
   await page.getByLabel("반복", { exact: true }).selectOption("daily");
   await page.getByLabel("카테고리", { exact: true }).selectOption("toeic");
   await page.getByRole("button", { name: "저장", exact: true }).click();
+  await closeDay(page);
   await expect(page.getByText("19:00 · 토익 · 매일")).toBeVisible();
   await page.getByRole("button", { name: "오후 7시 토익 복습 완료", exact: true }).click();
   await expect(page.getByText("1개 일정 · 1개 완료")).toBeVisible();
@@ -51,10 +60,11 @@ test("undated tasks, date range, search, edit and delete", async ({ page }) => {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/");
-  await page.getByRole("button", { name: "새 일정" }).click();
+  await openDetailedTask(page);
   await page.getByLabel("일정 제목").fill("지원서 보완");
   await page.getByRole("checkbox", { name: "언젠가 할 일" }).check();
   await page.getByRole("button", { name: "저장", exact: true }).click();
+  await closeDay(page);
   await expect(page.getByText("0개 일정 · 0개 완료")).toBeVisible();
   await page.getByRole("button", { name: "할 일", exact: true }).click();
   await page.getByRole("button", { name: "언젠가 할 일만 보기" }).click();
@@ -69,6 +79,7 @@ test("undated tasks, date range, search, edit and delete", async ({ page }) => {
   await expect(page.getByLabel("종료일")).toHaveValue(end);
   await page.getByLabel("일정 제목").fill("모의고사 기간");
   await page.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: end, exact: true }).click();
   await expect(page.getByRole("dialog").getByText("모의고사 기간")).toBeVisible();
   await page.getByRole("button", { name: "날짜 닫기" }).click();
@@ -88,12 +99,13 @@ test("undated tasks, date range, search, edit and delete", async ({ page }) => {
 });
 
 test("photo diary and foreground reminder", async ({ page }) => {
-  await page.clock.install({ time: new Date(2026, 11, 1, 18, 54, 0) });
+  await page.clock.install({ time: new Date("2026-12-01T09:54:00Z") });
   await page.goto("/");
-  await page.getByRole("button", { name: "새 일정" }).click();
+  await openDetailedTask(page);
   await page.getByLabel("일정 제목").fill("오후 7시 코딩테스트");
-  await page.locator('select[name="remind"]').selectOption("5");
+  await page.locator('select[name="remind"]').selectOption("0");
   await page.getByRole("button", { name: "저장", exact: true }).click();
+  await closeDay(page);
   await expect(page.locator(".agenda").getByText("오후 7시 코딩테스트", { exact: true })).toBeVisible();
   await page.clock.runFor(60_000);
   await expect(page.getByRole("status")).toContainText("오후 7시 코딩테스트");
@@ -112,9 +124,10 @@ test("month view shows readable task labels and preserves full titles in the age
   await page.clock.setFixedTime(new Date(2026, 11, 15, 12));
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: /캘린더 \d+월/ })).toBeVisible();
-  await page.getByRole("button", { name: "새 일정" }).click();
+  await openDetailedTask(page);
   await page.getByLabel("일정 제목").fill(title);
   await page.getByRole("button", { name: "저장", exact: true }).click();
+  await closeDay(page);
   const today = page.locator(".day-cell[aria-current=date]");
   await expect(today.locator(".cell-entry")).toHaveText(title);
   await expect(page.locator(".agenda").getByText(title, { exact: true })).toBeVisible();
@@ -144,4 +157,27 @@ test("date details accept multiple quick tasks with a parsed reminder", async ({
     { date: "2026-12-02", time: "20:00", remind: "0" },
     { date: "2026-12-02", time: "", remind: "" },
   ]);
+});
+
+test("mobile calendar fits on screen, swipes months and changes tabs", async ({ page, context, isMobile }) => {
+  test.skip(!isMobile, "Touch layout");
+  await page.clock.setFixedTime(new Date(2026, 7, 15, 12));
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "새 일정", exact: true })).toHaveCount(0);
+  const grid = page.locator(".month-swipe");
+  const bottom = await grid.boundingBox();
+  const nav = await page.locator(".sidebar").boundingBox();
+  expect(bottom.y + bottom.height).toBeLessThanOrEqual(nav.y);
+  const session = await context.newCDPSession(page);
+  async function swipe(start, end) {
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: start, y: 330 }] });
+    await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: end, y: 332 }] });
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  await swipe(290, 110);
+  await expect(page.getByRole("heading", { level: 1, name: /9월/ })).toBeVisible();
+  await swipe(120, 290);
+  await expect(page.getByRole("heading", { level: 1, name: /8월/ })).toBeVisible();
+  await page.getByRole("button", { name: "할 일", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "할 일" })).toBeVisible();
 });

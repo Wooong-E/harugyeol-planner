@@ -10,6 +10,7 @@
 
 import type * as auth from "../auth.js";
 import type * as calendars from "../calendars.js";
+import type * as crons from "../crons.js";
 import type * as push from "../push.js";
 import type * as pushSender from "../pushSender.js";
 import type * as pushValidation from "../pushValidation.js";
@@ -27,6 +28,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   calendars: typeof calendars;
+  crons: typeof crons;
   push: typeof push;
   pushSender: typeof pushSender;
   pushValidation: typeof pushValidation;

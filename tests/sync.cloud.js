@@ -10,9 +10,10 @@ async function login(page, email, signup) {
   await expect(page.getByRole("heading", { name: /캘린더/ })).toBeVisible();
 }
 async function add(page, title) {
-  await page.getByRole("button", { name: "새 일정" }).click();
-  await page.getByLabel("일정 제목").fill(title);
-  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await page.locator(".day-cell[aria-pressed=true]").click();
+  await page.getByLabel("할 일 추가").fill(title);
+  await page.getByRole("button", { name: "추가", exact: true }).click();
+  await page.getByRole("button", { name: "날짜 닫기", exact: true }).click();
 }
 test("real Convex login, live updates in two browsers and invitation isolation", async ({ browser }) => {
   const pc = await browser.newPage();

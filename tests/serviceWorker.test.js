@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-test("service worker displays a private push and uses only same-origin date links", async () => {
+test("service worker displays task titles and daily counts and uses only same-origin date links", async () => {
   const handlers = new Map();
   const shown = [];
   const locations = [];
@@ -27,7 +27,10 @@ test("service worker displays a private push and uses only same-origin date link
   handlers.get("push")({ data: { json: () => ({ tag: "test", date: "2026-12-20", title: "Private memo" }) }, waitUntil });
   await pending;
   assert.equal(shown[0].title, "하루결");
-  assert.equal(shown[0].body, "예정된 할 일을 확인하세요.");
+  assert.equal(shown[0].body, "Private memo");
+  handlers.get("push")({ data: { json: () => ({ count: 3 }) }, waitUntil });
+  await pending;
+  assert.equal(shown[1].body, "할 일 3건이 남아 있습니다.");
   assert.equal(shown[0].data.date, "2026-12-20");
   handlers.get("notificationclick")({ notification: { data: shown[0].data, close() {} }, waitUntil });
   await pending;

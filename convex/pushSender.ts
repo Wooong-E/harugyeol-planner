@@ -6,13 +6,13 @@ import { internalAction } from "./_generated/server";
 import { validPushEndpoint } from "./pushValidation";
 
 export const send = internalAction({
-  args: { owner: v.id("users"), only: v.optional(v.id("pushDevices")), record: v.optional(v.id("records")), date: v.optional(v.string()), at: v.optional(v.number()), tag: v.string() },
+  args: { owner: v.id("users"), only: v.optional(v.id("pushDevices")), record: v.optional(v.id("records")), date: v.optional(v.string()), at: v.optional(v.number()), summary: v.optional(v.boolean()), tag: v.string() },
   handler: async (ctx, { tag, ...scope }) => {
     const publicKey = process.env.PUSH_PUBLIC_KEY;
     const privateKey = process.env.PUSH_PRIVATE_KEY;
     if (!publicKey || !privateKey) return;
-    const devices = await ctx.runQuery(internal.push.delivery, scope);
-    const payload = JSON.stringify({ tag, date: scope.date, test: !scope.record });
+    const { devices, title, count } = await ctx.runQuery(internal.push.delivery, scope);
+    const payload = JSON.stringify({ tag, date: scope.date, title, count, test: !!scope.only });
     await Promise.all(devices.map(async device => {
       if (!validPushEndpoint(device.endpoint)) return;
       try {

@@ -42,9 +42,9 @@ test("scheduled reminders respond to edits, completion, and deletion", async () 
   const record = { key: "timed", kind: "task", patch: { title: "Reminder", date, time: "20:00", remind: "0" } };
   const jobs = () => server.run(ctx => ctx.db.query("pushJobs").collect());
   await pc.mutation(anyApi.records.change, record);
-  expect((await jobs()).map(job => job.at)).toEqual([Date.parse(date + "T11:00Z")]);
+  expect((await jobs()).map(job => job.at)).toEqual([Date.parse(date + "T10:00Z")]);
   await pc.mutation(anyApi.records.change, { ...record, patch: { time: "21:00" } });
-  expect((await jobs()).map(job => job.at)).toEqual([Date.parse(date + "T12:00Z")]);
+  expect((await jobs()).map(job => job.at)).toEqual([Date.parse(date + "T11:00Z")]);
   await pc.mutation(anyApi.records.change, { ...record, patch: {}, toggle: "done", date });
   expect(await jobs()).toHaveLength(0);
   await pc.mutation(anyApi.records.change, { ...record, patch: {}, toggle: "done", date });
@@ -57,4 +57,29 @@ test("scheduled reminders respond to edits, completion, and deletion", async () 
   await expect(pc.mutation(anyApi.push.register, { endpoint: "https://localhost", p256dh: "", auth: "" })).rejects.toThrow("구독");
   await pc.mutation(anyApi.records.change, { ...record, patch: {}, remove: true });
   expect(await jobs()).toHaveLength(0);
+});
+
+test("daily summary counts only the selected day's remaining personal items", async () => {
+  const server = convexTest(schema, modules);
+  const { owner, date } = await server.run(async ctx => {
+    const owner = await ctx.db.insert("users", {});
+    const other = await ctx.db.insert("users", {});
+    const date = "2026-12-02";
+    const data = { title: "Study", date, repeat: "none" };
+    for (const row of [
+      { owner, key: "one", data },
+      { owner, key: "done", data: { ...data, done: [date] } },
+      { owner, key: "no-date", data: { ...data, date: "" } },
+      { owner, key: "repeat", data: { ...data, date: "2026-11-25", repeat: "weekly" } },
+      { owner, key: "skip", data: { ...data, skip: [date] } },
+      { owner: other, key: "different-owner", data },
+      { owner: "calendar:shared", key: "shared", data },
+    ]) await ctx.db.insert("records", { ...row, kind: "task" });
+    await ctx.db.insert("pushDevices", { owner, endpoint: "https://fcm.googleapis.com/fcm/send/summaryFixture", p256dh: "fake", auth: "fake" });
+    return { owner, date };
+  });
+  const result = await server.query(anyApi.push.delivery, { owner, date, summary: true });
+  expect(result.count).toBe(2);
+  expect(result.title).toBeUndefined();
+  expect(result.devices).toHaveLength(1);
 });

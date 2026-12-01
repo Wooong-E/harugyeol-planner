@@ -13,5 +13,5 @@ export default defineSchema({
   calendars: defineTable({ name: v.string(), owner: v.string(), invite: v.optional(v.string()) }).index("by_invite", ["invite"]),
   calendarMembers: defineTable({ calendar: v.id("calendars"), member: v.string() }).index("by_member", ["member"]).index("by_calendar_member", ["calendar", "member"]),
   records: defineTable({ owner: v.string(), key: v.string(), kind: v.string(), data: v.any() })
-    .index("by_owner_key", ["owner", "key"]),
+    .index("by_owner_key", ["owner", "key"]).index("by_owner_kind", ["owner", "kind"]),
 });
