@@ -94,6 +94,9 @@ export function useTaskDrag(sheet, items, onReorder, onDrop) {
     }
   }
   return { tasks, drag, begin, move, finish, click(event) {
-    if (Date.now() < swallowClick.current) { event.preventDefault(); event.stopPropagation(); }
+    if (Date.now() < swallowClick.current && event.target.closest(".taskname")) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
   } };
 }

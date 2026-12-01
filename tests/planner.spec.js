@@ -19,8 +19,11 @@ test("repeat, completion per date, persistence and individual exclusion", async 
   const sheet = page.getByRole("dialog");
   const completed = sheet.getByRole("button", { name: "오후 7시 토익 복습 완료 취소", exact: true });
   await expect(sheet.getByText("19:00 · 토익 · 매일")).toBeVisible();
-  await sheet.getByRole("button", { name: "오후 7시 토익 복습 완료", exact: true }).click();
-  await expect(completed).toBeVisible();
+  const incomplete = sheet.getByRole("button", { name: "오후 7시 토익 복습 완료", exact: true });
+  await expect(incomplete.locator(".check-ring")).toHaveCSS("width", "14px");
+  await incomplete.click();
+  await expect(completed.locator(".check-ring")).toHaveCSS("opacity", "0");
+  await expect(completed.locator(".check-mark path")).toHaveCSS("stroke-dashoffset", "0px");
   await page.reload();
   const selected = await page.locator(".grid button[aria-pressed=true]").getAttribute("aria-label");
   await page.getByRole("button", { name: selected, exact: true }).click();

@@ -73,7 +73,17 @@ function CloudPlanner() {
   const registerPush = useMutation(anyApi.push.register);
   const unregisterPush = useMutation(anyApi.push.unregister);
   const testNotification = useMutation(anyApi.push.testNotification);
-  const change = useMutation(anyApi.records.change);
+  const change = useMutation(anyApi.records.change).withOptimisticUpdate((store, { calendar, toggle, key, date }) => {
+    if (toggle !== "done") return;
+    const args = calendar ? { calendar } : {};
+    const cached = store.getQuery(anyApi.records.list, args);
+    if (!cached) return;
+    store.setQuery(anyApi.records.list, args, cached.map(row => {
+      if (row.key !== key) return row;
+      const done = row.done ?? [];
+      return { ...row, done: done.includes(date) ? done.filter(value => value !== date) : [...done, date] };
+    }));
+  });
   const reorderDay = useMutation(anyApi.records.reorderDay);
   const place = useMutation(anyApi.records.place);
   const { signOut } = useAuthActions();
@@ -204,7 +214,12 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
       const done = !!task.done?.includes(date);
       return <div className={"task" + (gesture?.drag?.task.key === task.key ? " lifted" : "")} data-drag-task={fromDay ? task.key : undefined} key={task.key} style={{ "--category": category(task.category)?.color || "#587b75" }}>
         <button className="check" disabled={busy} aria-label={task.title + (done ? " 완료 취소" : " 완료")} aria-pressed={done}
-          onClick={() => save({ key: task.key, kind: "task", patch: {}, toggle: "done", date })}>{done ? "✓" : ""}</button>
+          onClick={() => save({ key: task.key, kind: "task", patch: {}, toggle: "done", date })}>
+          <span className="check-ring" aria-hidden="true"/>
+          <svg className="check-mark" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4 10.5 8 14.5 16 5.5" pathLength="1"/>
+          </svg>
+        </button>
         <button className={"taskname" + (done ? " done" : "")} onPointerDown={gesture ? event => { if (!busy) gesture.begin(event, task); } : undefined} onContextMenu={gesture ? event => event.preventDefault() : undefined} onClick={() => open({ type: "task", task, fromDay })}>
           <strong>{task.title}</strong><small>{[!dated && task.date, task.time, category(task.category)?.name, task.repeat !== "none" && repeats[task.repeat]].filter(Boolean).join(" · ")}</small>
         </button>
@@ -305,6 +320,7 @@ function PlacementMenu({ placement, busy, onCancel, onConfirm }) {
 function DaySheet({ day, items, renderAgenda, onReorder, onDrop, categories, initialCategory, busy, error, close, details, draft, onAdd }) {
   const ref = useRef(null);
   const input = useRef(null);
+  const openingTimer = useRef(0);
   const [composing, setComposing] = useState(!!draft);
   const [title, setTitle] = useState(draft?.title ?? "");
   const [category, setCategory] = useState(draft?.category ?? initialCategory);
@@ -314,7 +330,11 @@ function DaySheet({ day, items, renderAgenda, onReorder, onDrop, categories, ini
   const time = chosenTime || extractTime(title);
   const taskDraft = { title: title.trim(), category, time, note: note.trim() };
   function cancelComposer() {
-    setComposing(false);
+    input.current.blur();
+    clearTimeout(openingTimer.current);
+    ref.current.classList.remove("opening-keyboard");
+    flushSync(() => setComposing(false));
+    ref.current.querySelector(".compose-trigger").focus({ preventScroll: true });
     setField("");
     setTitle("");
     setTime("");
@@ -328,12 +348,21 @@ function DaySheet({ day, items, renderAgenda, onReorder, onDrop, categories, ini
     const viewport = window.visualViewport;
     const adjust = () => {
       const inset = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+      const offset = Math.max(0, viewport?.offsetTop ?? 0);
+      const keyboard = viewport ? window.innerHeight - viewport.height : 0;
       sheet.style.setProperty("--keyboard-inset", inset + "px");
+      sheet.style.setProperty("--viewport-offset", offset + "px");
+      sheet.classList.toggle("keyboard-visible", keyboard > 100);
+      if (keyboard > 100) {
+        clearTimeout(openingTimer.current);
+        sheet.classList.remove("opening-keyboard");
+      }
     };
     adjust();
     viewport?.addEventListener("resize", adjust);
     viewport?.addEventListener("scroll", adjust);
     return () => {
+      clearTimeout(openingTimer.current);
       viewport?.removeEventListener("resize", adjust);
       viewport?.removeEventListener("scroll", adjust);
     };
@@ -348,17 +377,20 @@ function DaySheet({ day, items, renderAgenda, onReorder, onDrop, categories, ini
     <div className="day-items">{renderAgenda(gesture.tasks, gesture)}</div>
     {gesture.drag && <div className="drag-card" aria-hidden="true" style={{ left: gesture.drag.x, top: gesture.drag.y }}>{gesture.drag.task.title}</div>}
     <footer className="day-footer">
+      {error && !composing && <p role="alert">{error}</p>}
       <button type="button" className="compose-trigger" onClick={() => {
+        const sheet = ref.current;
+        if (window.matchMedia("(max-width: 580px) and (pointer: coarse)").matches) {
+          sheet.classList.add("opening-keyboard");
+          openingTimer.current = setTimeout(() => sheet.classList.remove("opening-keyboard"), 650);
+        }
         flushSync(() => setComposing(true));
-        input.current.focus();
+        input.current.focus({ preventScroll: true });
       }}><Plus size={17}/>할 일 추가</button>
     </footer>
     <form className="quick-add" aria-label="할 일 작성" hidden={!composing} onSubmit={async event => {
       event.preventDefault();
-      if (taskDraft.title && await onAdd(taskDraft)) {
-        cancelComposer();
-        ref.current.querySelector(".compose-trigger").focus();
-      }
+      if (taskDraft.title && await onAdd(taskDraft)) cancelComposer();
     }}>
       <div className="compose-heading">
         <input ref={input} aria-label="할 일 추가" tabIndex={composing ? 0 : -1} value={title} required maxLength={160} onChange={event => setTitle(event.target.value)} placeholder="무엇을 할까요?" enterKeyHint="done"/>
