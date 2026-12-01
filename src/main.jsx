@@ -213,14 +213,13 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
       const date = dated ? day : task.date || "someday";
       const done = !!task.done?.includes(date);
       const swipe = gesture?.swipe?.key === task.key ? gesture.swipe : null;
-      function applySwipe() {
-        if (swipe.x > 0) return gesture.pin(task);
+      function applySwipe(direction) {
+        if (direction > 0) return gesture.pin(task);
         gesture.closeSwipe();
         const repeated = (task.repeat && task.repeat !== "none") || (task.end && task.end !== task.date);
         return save({ key: task.key, kind: "task", patch: {}, ...(repeated ? { toggle: "skip", date } : { remove: true }) });
       }
       const body = <div className="task">
-
         <button className="check" disabled={busy} aria-label={task.title + (done ? " 완료 취소" : " 완료")} aria-pressed={done}
           onClick={() => save({ key: task.key, kind: "task", patch: {}, toggle: "done", date })}>
           <span className="check-ring" aria-hidden="true"/>
@@ -241,15 +240,18 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
       </div>;
       return <div className={"task-row" + (gesture?.drag?.task.key === task.key ? " lifted" : "") + (swipe?.moving ? " swiping" : "")}
         data-drag-task={fromDay ? task.key : undefined} key={task.key} style={{ "--category": category(task.category)?.color || "#587b75", "--task-slide": (swipe?.x ?? 0) + "px" }}>
-        {swipe && !swipe.moving && <button className={"task-action " + (swipe.x > 0 ? "pin" : "delete")} type="button" disabled={busy}
-          aria-label={task.title + (swipe.x > 0 ? " 맨 위로" : " 삭제")}
-          onPointerUp={event => {
-            if (event.pointerType !== "touch" || !event.isPrimary) return;
-            const box = event.currentTarget.getBoundingClientRect();
-            if (event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom) applySwipe();
-          }}
-          onClick={event => { if (event.nativeEvent.pointerType !== "touch") applySwipe(); }}>{swipe.x > 0 ? <Pin size={20}/> : <Trash2 size={20}/>}</button>}
-        {swipe?.moving && <span className={"task-action " + (swipe.x > 0 ? "pin" : "delete")} aria-hidden="true">{swipe.x > 0 ? <Pin size={20}/> : <Trash2 size={20}/>}</span>}
+        {gesture && [[1, "pin", " 맨 위로", Pin], [-1, "delete", " 삭제", Trash2]].map(([direction, action, label, Icon]) => {
+          const exposed = Math.sign(swipe?.x ?? 0) === direction;
+          const enabled = exposed && !swipe.moving;
+          return <button key={action} className={"task-action " + action} type="button" disabled={!enabled || busy}
+            aria-hidden={!enabled} aria-label={task.title + label} data-exposed={exposed}
+            onPointerUp={event => {
+              if (event.pointerType !== "touch" || !event.isPrimary) return;
+              const box = event.currentTarget.getBoundingClientRect();
+              if (event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom) applySwipe(direction);
+            }}
+            onClick={event => { if (event.nativeEvent.pointerType !== "touch") applySwipe(direction); }}><Icon size={19}/></button>;
+        })}
         {body}
       </div>;
     })}</div> : <div className="empty"><CircleCheck size={27}/><p>표시할 일정이 없어요.</p></div>;
@@ -523,6 +525,7 @@ function Editor({ dialog, setDialog, categories, day, journal, theme, logout, sh
   const [undated, setUndated] = useState(task ? !task.date : false);
   useEffect(() => {
     const element = document.querySelector("dialog");
+    element.querySelector("h2").setAttribute("autofocus", "");
     element.showModal();
   }, []);
   async function submit(event) {
@@ -564,7 +567,7 @@ function Editor({ dialog, setDialog, categories, day, journal, theme, logout, sh
     if (dialog.type === "settings") await save({ kind: "settings", key: "appearance", patch: { theme: form.get("theme") } }, true);
   }
   return <dialog onCancel={event => { event.preventDefault(); if (!busy) setDialog(null); }} aria-labelledby="editor-title"><form onSubmit={submit}>
-    <div className="panelhead"><h2 id="editor-title">{names[dialog.type]}</h2><button type="button" aria-label="닫기" disabled={busy} onClick={() => setDialog(null)}><X size={20}/></button></div>
+    <div className="panelhead"><h2 id="editor-title" tabIndex={-1}>{names[dialog.type]}</h2><button type="button" aria-label="닫기" disabled={busy} onClick={() => setDialog(null)}><X size={20}/></button></div>
     {dialog.type === "task" && <>
       <label>일정 제목<input name="title" required maxLength={160} defaultValue={task?.title ?? dialog.draft?.title} placeholder="예: 오후 7시 토익 복습"/></label>
       <label className="inline"><input type="checkbox" checked={undated} onChange={event => setUndated(event.target.checked)}/>언젠가 할 일</label>

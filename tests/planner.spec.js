@@ -295,6 +295,14 @@ test("touch swipe reveals pin and delete without opening the editor", async ({ p
     await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
     await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
+  const pin = sheet.getByRole("button", { name: "맨 위로 보낼 항목 맨 위로" });
+  await expect(pin).toBeVisible();
+  await sheet.locator(".day-items").tap({ position: { x: 12, y: 180 } });
+  await expect(pin).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  await swipe("맨 위로 보낼 항목", 34);
+  await expect(pin).toHaveCount(0);
+  await swipe("맨 위로 보낼 항목", 75);
   await tapAction("맨 위로 보낼 항목 맨 위로");
   await expect(sheet.locator(".taskname strong")).toHaveText(["맨 위로 보낼 항목", "첫 번째"]);
   await page.reload();

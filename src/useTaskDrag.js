@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+const actionWidth = 60;
+const swipeThreshold = 48;
 const inside = (box, x, y) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
 
 export function useTaskDrag(sheet, items, onReorder, onDrop) {
-  const pointer = useRef(null), previous = useRef(null), swallowClick = useRef(0);
+  const pointer = useRef(null), previous = useRef(null), swallowClick = useRef(0), dismissedBackdrop = useRef(0);
   const [drag, setDrag] = useState(null);
   const [draft, setDraft] = useState(null);
   const [swipe, setSwipe] = useState(null);
@@ -50,7 +52,7 @@ export function useTaskDrag(sheet, items, onReorder, onDrop) {
       }
       if (state.mode === "swipe") {
         state.dx = dx;
-        setSwipe({ key: state.task.key, x: Math.max(-60, Math.min(60, dx)), moving: true });
+        setSwipe({ key: state.task.key, x: Math.max(-actionWidth, Math.min(actionWidth, dx * .68)), moving: true });
       }
       if (state.mode === "scroll" && event.pointerType === "touch") {
         sheet.current.querySelector(".day-items").scrollTop += state.lastY - y;
@@ -91,13 +93,17 @@ export function useTaskDrag(sheet, items, onReorder, onDrop) {
   }
   function finish(event, cancelled = false) {
     const state = pointer.current;
+    if (!state && !cancelled && swipe && !event.target.closest(".task-row, button, input, select, textarea, a")) {
+      if (event.target === sheet.current) dismissedBackdrop.current = Date.now() + 400;
+      setSwipe(null);
+    }
     if (!state || state.id !== event.pointerId) return;
     pointer.current = null;
     clearTimeout(state.timer);
     state.target?.classList.remove("drop-target");
     if (state.active || state.mode) swallowClick.current = Date.now() + 400;
     if (state.mode === "swipe") {
-      setSwipe(!cancelled && Math.abs(state.dx) >= 30 ? { key: state.task.key, x: Math.sign(state.dx) * 60 } : null);
+      setSwipe(!cancelled && Math.abs(state.dx) >= swipeThreshold ? { key: state.task.key, x: Math.sign(state.dx) * actionWidth } : null);
     }
     if (!state.active) return;
     setDrag(null);
@@ -112,7 +118,7 @@ export function useTaskDrag(sheet, items, onReorder, onDrop) {
     }
   }
   return { tasks, drag, swipe, begin, move, finish, closeSwipe: () => setSwipe(null),
-    reveal(task, direction) { setSwipe({ key: task.key, x: direction * 60 }); },
+    reveal(task, direction) { setSwipe({ key: task.key, x: direction * actionWidth }); },
     async pin(task) {
       setSwipe(null);
       const current = tasks.map(item => item.key);
@@ -123,9 +129,16 @@ export function useTaskDrag(sheet, items, onReorder, onDrop) {
       if (!await onReorder(current, task.key)) setDraft(null);
     },
     click(event) {
-    if (Date.now() < swallowClick.current && event.target.closest(".taskname")) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
+      if ((Date.now() < swallowClick.current && event.target.closest(".taskname")) ||
+          (Date.now() < dismissedBackdrop.current && event.target === sheet.current)) {
+        dismissedBackdrop.current = 0;
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (swipe && !event.target.closest(".task-row")) {
+        setSwipe(null);
+        if (!event.target.closest("button, input, select, textarea, a")) event.stopPropagation();
+      }
   } };
 }
