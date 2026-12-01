@@ -11,6 +11,7 @@ async function login(page, email, signup) {
 }
 async function add(page, title) {
   await page.locator(".day-cell[aria-pressed=true]").click();
+  await page.getByRole("button", { name: "할 일 추가", exact: true }).click();
   await page.getByLabel("할 일 추가").fill(title);
   await page.getByRole("button", { name: "추가", exact: true }).click();
   await page.getByRole("button", { name: "날짜 닫기", exact: true }).click();
@@ -24,9 +25,11 @@ test("real Convex login, live updates in two browsers and invitation isolation",
   await login(phone, email, false);
   await login(other, "test-" + randomUUID().slice(0, 16), true);
   await add(pc, "개인 토익 공부");
-  await expect(phone.locator(".agenda").getByText("개인 토익 공부")).toBeVisible();
+  await expect(phone.locator(".month-swipe").getByText("개인 토익 공부")).toBeVisible();
+  await phone.locator(".day-cell[aria-pressed=true]").click();
   await phone.getByRole("button", { name: "개인 토익 공부 완료", exact: true }).click();
-  await expect(pc.getByText("1개 일정 · 1개 완료")).toBeVisible();
+  await expect(pc.locator(".cell-entry-done").getByText("개인 토익 공부")).toBeVisible();
+  await phone.getByRole("button", { name: "날짜 닫기", exact: true }).click();
   await expect(other.getByText("개인 토익 공부")).toHaveCount(0);
   await pc.getByRole("button", { name: "공유 관리" }).click();
   await pc.getByLabel("공유 캘린더 이름").fill("함께 공부");
@@ -38,15 +41,15 @@ test("real Convex login, live updates in two browsers and invitation isolation",
   await other.getByRole("button", { name: "공유 관리" }).click();
   await other.getByLabel("초대 코드 입력").fill(invite);
   await other.getByRole("button", { name: "참여", exact: true }).click();
-  await expect(other.locator(".agenda").getByText("스터디 모임")).toBeVisible();
+  await expect(other.locator(".month-swipe").getByText("스터디 모임")).toBeVisible();
   await expect(other.getByText("개인 토익 공부")).toHaveCount(0);
   await other.getByRole("button", { name: "공유 관리" }).click();
   await expect(other.getByLabel("이 캘린더 초대 코드")).toHaveCount(0);
   await pc.getByRole("button", { name: "새 초대 닫기" }).click();
   await expect(pc.getByLabel("이 캘린더 초대 코드")).toHaveCount(0);
-  await expect(other.locator(".agenda").getByText("스터디 모임")).toBeVisible();
+  await expect(other.locator(".month-swipe").getByText("스터디 모임")).toBeVisible();
   await phone.getByRole("button", { name: "설정", exact: true }).click();
   await phone.getByRole("button", { name: "로그아웃", exact: true }).click();
   await expect(phone.getByRole("heading", { name: "로그인" })).toBeVisible();
-  await expect(pc.locator(".agenda").getByText("스터디 모임")).toBeVisible();
+  await expect(pc.locator(".month-swipe").getByText("스터디 모임")).toBeVisible();
 });

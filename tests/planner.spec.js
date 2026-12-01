@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 
 async function openDetailedTask(page) {
   await page.locator(".day-cell[aria-pressed=true]").click();
+  await page.getByRole("button", { name: "할 일 추가", exact: true }).click();
   await page.getByRole("button", { name: "상세 설정", exact: true }).click();
 }
 async function closeDay(page) {
@@ -15,24 +16,27 @@ test("repeat, completion per date, persistence and individual exclusion", async 
   await page.getByLabel("반복", { exact: true }).selectOption("daily");
   await page.getByLabel("카테고리", { exact: true }).selectOption("toeic");
   await page.getByRole("button", { name: "저장", exact: true }).click();
-  await closeDay(page);
-  await expect(page.getByText("19:00 · 토익 · 매일")).toBeVisible();
-  await page.getByRole("button", { name: "오후 7시 토익 복습 완료", exact: true }).click();
-  await expect(page.getByText("1개 일정 · 1개 완료")).toBeVisible();
+  const sheet = page.getByRole("dialog");
+  const completed = sheet.getByRole("button", { name: "오후 7시 토익 복습 완료 취소", exact: true });
+  await expect(sheet.getByText("19:00 · 토익 · 매일")).toBeVisible();
+  await sheet.getByRole("button", { name: "오후 7시 토익 복습 완료", exact: true }).click();
+  await expect(completed).toBeVisible();
   await page.reload();
-  await expect(page.getByText("1개 일정 · 1개 완료")).toBeVisible();
   const selected = await page.locator(".grid button[aria-pressed=true]").getAttribute("aria-label");
+  await page.getByRole("button", { name: selected, exact: true }).click();
+  await expect(completed).toBeVisible();
+  await closeDay(page);
   const tomorrow = new Date(selected + "T12:00:00Z");
   tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
   await page.getByRole("button", { name: tomorrow.toISOString().slice(0, 10), exact: true }).click();
-  await expect(page.getByText("1개 일정 · 0개 완료")).toBeVisible();
-  await page.getByRole("dialog").getByRole("button", { name: /오후 7시 토익 복습 19:00/ }).click();
+  await expect(sheet.getByRole("button", { name: "오후 7시 토익 복습 완료", exact: true })).toBeVisible();
+  await sheet.getByRole("button", { name: /오후 7시 토익 복습 19:00/ }).click();
   await page.getByRole("button", { name: "이 날짜만 제외" }).click();
-  await expect(page.getByText("0개 일정 · 0개 완료")).toBeVisible();
-  await page.getByRole("button", { name: "날짜 닫기" }).click();
+  await expect(sheet.getByText("표시할 일정이 없어요.")).toBeVisible();
+  await closeDay(page);
   await page.getByRole("button", { name: selected, exact: true }).click();
-  await page.getByRole("button", { name: "날짜 닫기" }).click();
-  await expect(page.getByText("1개 일정 · 1개 완료")).toBeVisible();
+  await expect(completed).toBeVisible();
+  await closeDay(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 test("journal, category and theme persist", async ({ page }) => {
@@ -65,7 +69,7 @@ test("undated tasks, date range, search, edit and delete", async ({ page }) => {
   await page.getByRole("checkbox", { name: "언젠가 할 일" }).check();
   await page.getByRole("button", { name: "저장", exact: true }).click();
   await closeDay(page);
-  await expect(page.getByText("0개 일정 · 0개 완료")).toBeVisible();
+  await expect(page.locator(".month-swipe").getByText("지원서 보완")).toHaveCount(0);
   await page.getByRole("button", { name: "할 일", exact: true }).click();
   await page.getByRole("button", { name: "언젠가 할 일만 보기" }).click();
   await expect(page.getByText("지원서 보완")).toBeVisible();
@@ -88,10 +92,11 @@ test("undated tasks, date range, search, edit and delete", async ({ page }) => {
   await page.getByLabel("일정 검색").fill("없는 일정");
   await expect(page.getByText("모의고사 기간")).toHaveCount(0);
   await page.getByLabel("일정 검색").clear();
-  await page.getByRole("button", { name: "모의고사 기간", exact: true }).click();
+  await page.getByRole("button", { name: end, exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "모의고사 기간", exact: true }).click();
   await page.getByLabel("일정 제목").fill("토익 모의고사");
   await page.getByRole("button", { name: "저장", exact: true }).click();
-  await page.getByRole("button", { name: "토익 모의고사", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "토익 모의고사", exact: true }).click();
   page.once("dialog", prompt => prompt.accept());
   await page.getByRole("button", { name: "전체 삭제" }).click();
   await expect(page.getByText("토익 모의고사")).toHaveCount(0);
@@ -106,7 +111,7 @@ test("photo diary and foreground reminder", async ({ page }) => {
   await page.locator('select[name="remind"]').selectOption("0");
   await page.getByRole("button", { name: "저장", exact: true }).click();
   await closeDay(page);
-  await expect(page.locator(".agenda").getByText("오후 7시 코딩테스트", { exact: true })).toBeVisible();
+  await expect(page.locator(".month-swipe").getByText("오후 7시 코딩테스트", { exact: true })).toBeVisible();
   await page.clock.runFor(60_000);
   await expect(page.getByRole("status")).toContainText("오후 7시 코딩테스트");
   await page.getByRole("status").getByRole("button", { name: "닫기" }).click();
@@ -130,7 +135,7 @@ test("month view shows readable task labels and preserves full titles in the age
   await closeDay(page);
   const today = page.locator(".day-cell[aria-current=date]");
   await expect(today.locator(".cell-entry")).toHaveText(title);
-  await expect(page.locator(".agenda").getByText(title, { exact: true })).toBeVisible();
+  await expect(page.locator(".month-swipe").getByText(title, { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByRole("button", { name: "다음 달" }).click();
   await expect(page.locator(".cell-entry")).toHaveCount(0);
@@ -143,15 +148,21 @@ test("date details accept multiple quick tasks with a parsed reminder", async ({
   await page.goto("/");
   await page.getByRole("button", { name: "2026-12-02", exact: true }).click();
   const sheet = page.getByRole("dialog");
-  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole("heading")).toBeFocused();
+  await sheet.getByRole("button", { name: "할 일 추가", exact: true }).click();
+  await expect(sheet.getByLabel("할 일 추가")).toBeFocused();
   await sheet.getByLabel("할 일 추가").fill("토익 복습 오후 8시");
   await expect(sheet.getByRole("status")).toContainText("20:00");
   await sheet.getByLabel("빠른 카테고리").selectOption("toeic");
   await sheet.getByRole("button", { name: "추가", exact: true }).click();
   await expect(sheet.getByText("20:00 · 토익")).toBeVisible();
+  await sheet.getByRole("button", { name: "할 일 추가", exact: true }).click();
   await sheet.getByLabel("할 일 추가").fill("알고리즘 문제 풀기");
   await sheet.getByRole("button", { name: "추가", exact: true }).click();
   await expect(sheet.getByText("알고리즘 문제 풀기")).toBeVisible();
+  await closeDay(page);
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole("button", { name: "2026-12-02", exact: true })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   const tasks = await page.evaluate(() => JSON.parse(localStorage.getItem("harugyeol-v1")));
   expect(tasks.map(({ date, time, remind }) => ({ date, time, remind }))).toEqual([
     { date: "2026-12-02", time: "20:00", remind: "0" },
@@ -164,6 +175,8 @@ test("mobile calendar fits on screen, swipes months and changes tabs", async ({ 
   await page.clock.setFixedTime(new Date(2026, 7, 15, 12));
   await page.goto("/");
   await expect(page.getByRole("button", { name: "새 일정", exact: true })).toHaveCount(0);
+  await expect(page.locator(".calendar-view .agenda")).toHaveCount(0);
+  expect(await page.evaluate(() => document.scrollingElement.scrollHeight)).toBe(await page.evaluate(() => window.innerHeight));
   const grid = page.locator(".month-swipe");
   const bottom = await grid.boundingBox();
   const nav = await page.locator(".sidebar").boundingBox();
@@ -191,6 +204,7 @@ test("hold a task, reorder it, and copy or move across dates only on confirmatio
   const openDay = date => page.getByRole("button", { name: date, exact: true }).click();
   const sheet = page.getByRole("dialog");
   const add = async title => {
+    await sheet.getByRole("button", { name: "할 일 추가", exact: true }).click();
     await sheet.getByLabel("할 일 추가").fill(title);
     await sheet.getByRole("button", { name: "추가", exact: true }).click();
   };

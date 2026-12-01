@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ConvexReactClient, useMutation, useQuery, useConvexAuth } from "convex/react";
 import { anyApi } from "convex/server";
@@ -6,7 +7,7 @@ import { ConvexAuthProvider, useAuthActions } from "@convex-dev/auth/react";
 import { useSignInWithUsernamePassword, useSignUpWithUsernamePassword } from "@convex-dev/auth/methods/username-password/react";
 import { useOauth, useSignInWithGoogle } from "@convex-dev/auth/methods/google/react";
 import { DEFAULT_MIN_PASSWORD_LENGTH } from "@convex-dev/auth/methods/username-password";
-import { CalendarDays, CircleCheck, BookOpen, Plus, ChevronLeft, ChevronRight, Search, Settings2, Cloud, Tag, X, SlidersHorizontal } from "lucide-react";
+import { CalendarDays, CircleCheck, BookOpen, Plus, ChevronLeft, ChevronRight, Search, Settings2, Cloud, Tag, X, SlidersHorizontal, Clock, Send, NotebookPen, CalendarRange } from "lucide-react";
 import { addDays, dateKey, monthGrid, occurs, parseDate, extractTime } from "./calendar.js";
 import { pushPublicKey, supportsPush, currentSubscription, enableSubscription, disableSubscription } from "./pushClient.js";
 import { nextReminder } from "../convex/reminderTime.ts";
@@ -141,7 +142,6 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
   const [view, setView] = useState("calendar");
   const [slide, setSlide] = useState(0);
   const [placement, setPlacement] = useState(null);
-  const [sort, setSort] = useState("time");
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
   const [someday, setSomeday] = useState(false);
@@ -182,12 +182,9 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
   function forDay(date) {
     const ordered = rows.find(row => row.key === "day-order:" + date)?.keys ?? [];
     const rank = new Map(ordered.map((key, index) => [key, index]));
-    return visible.filter(task => occurs(task, date)).sort((a, b) => (rank.get(a.key) ?? Infinity) - (rank.get(b.key) ?? Infinity) || (sort === "category"
-    ? (category(a.category)?.name || "").localeCompare(category(b.category)?.name || "", "ko")
-    : (a.time || "99").localeCompare(b.time || "99")));
+    return visible.filter(task => occurs(task, date)).sort((a, b) => (rank.get(a.key) ?? Infinity) - (rank.get(b.key) ?? Infinity) || (a.time || "99").localeCompare(b.time || "99"));
   }
   const agenda = forDay(day);
-  const completed = agenda.filter(task => task.done?.includes(day)).length;
   function adjacentMonth(amount) {
     const date = parseDate(day.slice(0, 7) + "-01");
     date.setMonth(date.getMonth() + amount);
@@ -239,13 +236,13 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
             })}
           </div>;
   }
-  return <div className={"shell " + theme + (view === "calendar" ? " calendar-view" : "")}>
+  return <div className={"shell " + theme + (view === "calendar" ? " calendar-view" : "") + (rangeStart ? " choosing-range" : "")}>
     <aside className="sidebar"><Brand /><nav aria-label="메뉴">{nav.map(([id, label, Icon]) =>
       <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => { const order = nav.map(item => item[0]); setSlide(Math.sign(order.indexOf(id) - order.indexOf(view))); setView(id); }}><Icon size={19}/>{label}</button>
     )}</nav><div className="sidebar-bottom"><button onClick={() => open({ type: "settings" })}><Settings2 size={18}/>설정</button><small><Cloud size={15}/>{cloud ? "Convex 동기화" : "이 브라우저에 저장"}</small></div></aside>
     <main className="workspace">
-      <header className="pagehead"><div><p>{view === "calendar" ? day.slice(0, 4) + "년 · 하루결" : formatDay(today)}</p><h1>{view === "calendar" ? <><span className="sr-only">캘린더 </span>{Number(day.slice(5, 7))}월</> : nav.find(([id]) => id === view)[1]}</h1></div>{view === "journal" && <button className="primary" onClick={() => open({ type: "journal" })}><Plus size={18}/>일기 쓰기</button>}</header>
-      {sharing && <SharedCalendars sharing={sharing}/>}
+      <header className="pagehead"><div><p>{view === "calendar" ? day.slice(0, 4) + "년 · 하루결" : formatDay(today)}</p><h1>{view === "calendar" ? <><span className="sr-only">캘린더 </span>{Number(day.slice(5, 7))}월</> : nav.find(([id]) => id === view)[1]}</h1></div>{view === "calendar" && sharing && <SharedCalendars sharing={sharing}/>} {view === "journal" && <button className="primary" onClick={() => open({ type: "journal" })}><Plus size={18}/>일기 쓰기</button>}</header>
+      {view !== "calendar" && sharing && <SharedCalendars sharing={sharing}/>}
       {reminders.length > 0 && <section className="reminder" role="status"><span>일정 알림 · {reminders.join(", ")}</span><button onClick={() => setReminders([])}>닫기</button></section>}
       {error && !dialog && <p role="alert" className="error">{error}</p>}
       {view !== "journal" && <section className={"filters" + (showFilters ? " filters-open" : "")} id="schedule-filters" aria-label="일정 필터"><label className="search"><Search size={17}/><input aria-label="일정 검색" placeholder="일정 검색" value={search} onChange={event => setSearch(event.target.value)}/></label><div className="chips">
@@ -256,12 +253,12 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
       <div key={view} className="board view-transition" style={{ "--slide-from": slide * 24 + "px" }}>
         {view !== "tasks" && <section className="panel calendar">
           <div className="panelhead calendar-tools">{view === "calendar" ? <button className="filter-toggle" aria-controls="schedule-filters" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}><SlidersHorizontal size={17}/>검색·필터{(filter || search) && <span className="filter-active" aria-label="적용 중"/>}</button> : <h2>{day.slice(0, 4)}년 {Number(day.slice(5, 7))}월</h2>}<div className="monthnav">
+            {view === "calendar" && <button aria-label={rangeStart ? "기간 선택 취소" : "선택한 날짜부터 기간 지정"} title={rangeStart ? "기간 선택 취소" : "기간 지정"} aria-pressed={!!rangeStart} onClick={() => setRangeStart(rangeStart ? "" : day)}><CalendarRange size={17}/></button>}
             <button onClick={() => setDay(today)}>오늘</button><button aria-label="이전 달" onClick={() => moveMonth(-1)}><ChevronLeft size={19}/></button><button aria-label="다음 달" onClick={() => moveMonth(1)}><ChevronRight size={19}/></button>
           </div></div>
-          {view === "calendar" && <div className="range"><button aria-pressed={!!rangeStart} onClick={() => setRangeStart(rangeStart ? "" : day)}>{rangeStart ? "기간 선택 취소" : "선택한 날짜부터 기간 지정"}</button>{rangeStart && <span>달력에서 종료일을 선택하세요.</span>}</div>}
+          {view === "calendar" && rangeStart && <p className="range-hint" role="status">달력에서 종료일을 선택하세요.</p>}
           <MonthSwipe adjacent={direction => renderMonth(adjacentMonth(direction), true)} onMonth={moveMonth}>{renderMonth(day)}</MonthSwipe>
         </section>}
-        {view === "calendar" && <section className="panel agenda"><div className="panelhead"><div><h2>{formatDay(day)}</h2><p>{agenda.length}개 일정 · {completed}개 완료</p></div><select aria-label="정렬" value={sort} onChange={event => setSort(event.target.value)}><option value="time">시간순</option><option value="category">카테고리순</option></select></div>{list(agenda, true)}</section>}
         {view === "tasks" && <section className="panel agenda all"><div className="panelhead"><h2>등록된 일정</h2><button aria-pressed={someday} onClick={() => setSomeday(!someday)}>{someday ? "모든 일정 보기" : "언젠가 할 일만 보기"}</button></div>{list(visible.filter(task => !someday || !task.date).sort((a, b) => a.date.localeCompare(b.date)), false)}</section>}
         {view === "journal" && <section className="panel agenda"><div className="panelhead"><h2>{formatDay(day)}</h2></div>{journal ? <div className="journal"><p>{journal.text}</p>{journal.photo && <img src={journal.photo} alt="일기 사진"/>}<button onClick={() => open({ type: "journal" })}>일기 수정</button></div> : <div className="empty"><BookOpen size={27}/><p>아직 작성한 일기가 없어요.</p><button onClick={() => open({ type: "journal" })}>일기 쓰기</button></div>}</section>}
       </div>
@@ -281,8 +278,8 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
       }}
       onDrop={(task, to, x, y) => { setDialog(null); if (to !== day) setPlacement({ task, from: day, to, x, y }); }}
       categories={categories} initialCategory={filter} busy={busy} error={error}
-      close={() => setDialog(null)} details={() => open({ type: "task", date: day, fromDay: true })}
-      onAdd={(title, category, time) => save({ key: crypto.randomUUID(), kind: "task", patch: { title, date: day, category, time, remind: time ? "0" : "", repeat: "none" } })}/>}
+      close={() => setDialog(null)} details={draft => open({ type: "task", date: day, fromDay: true, draft })} draft={dialog.draft}
+      onAdd={draft => save({ key: crypto.randomUUID(), kind: "task", patch: { ...draft, date: day, remind: draft.time ? "0" : "", repeat: "none" } })}/>}
     {dialog && dialog.type !== "day" && <Editor key={dialog.type} dialog={dialog}
       setDialog={value => setDialog(value ?? (dialog.fromDay ? { type: "day" } : null))}
       categories={categories} day={day} journal={journal} theme={theme} logout={logout}
@@ -305,14 +302,28 @@ function PlacementMenu({ placement, busy, onCancel, onConfirm }) {
   </dialog>;
 }
 
-function DaySheet({ day, items, renderAgenda, onReorder, onDrop, categories, initialCategory, busy, error, close, details, onAdd }) {
+function DaySheet({ day, items, renderAgenda, onReorder, onDrop, categories, initialCategory, busy, error, close, details, draft, onAdd }) {
   const ref = useRef(null);
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState(initialCategory);
-  const time = extractTime(title);
+  const input = useRef(null);
+  const [composing, setComposing] = useState(!!draft);
+  const [title, setTitle] = useState(draft?.title ?? "");
+  const [category, setCategory] = useState(draft?.category ?? initialCategory);
+  const [chosenTime, setTime] = useState(draft?.time ?? "");
+  const [note, setNote] = useState(draft?.note ?? "");
+  const [field, setField] = useState("");
+  const time = chosenTime || extractTime(title);
+  const taskDraft = { title: title.trim(), category, time, note: note.trim() };
+  function cancelComposer() {
+    setComposing(false);
+    setField("");
+    setTitle("");
+    setTime("");
+    setNote("");
+  }
   const gesture = useTaskDrag(ref, items, onReorder, onDrop);
   useEffect(() => {
     const sheet = ref.current;
+    sheet.querySelector("h2").setAttribute("autofocus", "");
     sheet.showModal();
     const viewport = window.visualViewport;
     const adjust = () => {
@@ -330,22 +341,42 @@ function DaySheet({ day, items, renderAgenda, onReorder, onDrop, categories, ini
   return <dialog ref={ref} className={"day-sheet" + (gesture.drag?.outside ? " carrying-outside" : "")} aria-labelledby="day-sheet-title"
     onPointerMove={gesture.move} onPointerUp={gesture.finish} onPointerCancel={event => gesture.finish(event, true)}
     onClickCapture={gesture.click} onClick={event => { if (event.target === ref.current && !gesture.drag && !busy) close(); }}
-    onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
-    <header className="panelhead"><h2 id="day-sheet-title">{formatDay(day)}</h2>
+    onCancel={event => { event.preventDefault(); if (!busy) composing ? cancelComposer() : close(); }}>
+    <header className="panelhead"><h2 id="day-sheet-title" tabIndex={-1}>{formatDay(day)}</h2>
       <button type="button" aria-label="날짜 닫기" disabled={busy} onClick={close}><X size={20}/></button>
     </header>
     <div className="day-items">{renderAgenda(gesture.tasks, gesture)}</div>
     {gesture.drag && <div className="drag-card" aria-hidden="true" style={{ left: gesture.drag.x, top: gesture.drag.y }}>{gesture.drag.task.title}</div>}
-    <form className="quick-add" onSubmit={async event => {
+    <footer className="day-footer">
+      <button type="button" className="compose-trigger" onClick={() => {
+        flushSync(() => setComposing(true));
+        input.current.focus();
+      }}><Plus size={17}/>할 일 추가</button>
+    </footer>
+    <form className="quick-add" aria-label="할 일 작성" hidden={!composing} onSubmit={async event => {
       event.preventDefault();
-      if (title.trim() && await onAdd(title.trim(), category, time)) setTitle("");
+      if (taskDraft.title && await onAdd(taskDraft)) {
+        cancelComposer();
+        ref.current.querySelector(".compose-trigger").focus();
+      }
     }}>
-      <label>할 일 추가<input value={title} required maxLength={160} onChange={event => setTitle(event.target.value)} placeholder="예: 토익 복습 20:00"/></label>
-      {time && <small role="status">인식한 시각 {time} · 1시간 전과 5분 전 알림</small>}
-      <div className="quick-tools"><select aria-label="빠른 카테고리" value={category} onChange={event => setCategory(event.target.value)}>
-        <option value="">카테고리</option>{categories.map(item => <option key={item.key} value={item.key}>{item.name}</option>)}
-      </select><button type="button" disabled={busy} onClick={details}>상세 설정</button>
-      <button className="primary" disabled={busy || !title.trim()}><Plus size={16}/>추가</button></div>
+      <div className="compose-heading">
+        <input ref={input} aria-label="할 일 추가" tabIndex={composing ? 0 : -1} value={title} required maxLength={160} onChange={event => setTitle(event.target.value)} placeholder="무엇을 할까요?" enterKeyHint="done"/>
+        <button type="button" aria-label="작성 닫기" disabled={busy} onClick={cancelComposer}><X size={18}/></button>
+      </div>
+      {time && <small role="status">{time} · 1시간 전과 5분 전 알림</small>}
+      {field === "time" && <label>시간<input type="time" value={chosenTime || time} onChange={event => setTime(event.target.value)}/></label>}
+      {field === "note" && <label>메모<textarea rows={2} maxLength={4000} value={note} onChange={event => setNote(event.target.value)}/></label>}
+      <div className="compose-tools">
+        <span className="compose-date"><CalendarDays size={15}/>{Number(day.slice(5, 7))}/{Number(day.slice(8))}</span>
+        <button type="button" aria-label="시간 설정" aria-expanded={field === "time"} onClick={() => setField(field === "time" ? "" : "time")}><Clock size={18}/></button>
+        <button type="button" aria-label="메모 추가" aria-expanded={field === "note"} onClick={() => setField(field === "note" ? "" : "note")}><NotebookPen size={18}/></button>
+        <select aria-label="빠른 카테고리" value={category} onChange={event => setCategory(event.target.value)}>
+          <option value="">미분류</option>{categories.map(item => <option key={item.key} value={item.key}>{item.name}</option>)}
+        </select>
+        <button type="button" aria-label="상세 설정" disabled={busy} onClick={() => details(taskDraft)}><SlidersHorizontal size={18}/></button>
+        <button className="primary" aria-label="추가" disabled={busy || !title.trim()}><Send size={17}/></button>
+      </div>
       {error && <p role="alert">{error}</p>}
     </form>
   </dialog>;
@@ -404,7 +435,7 @@ function SharedCalendars({ sharing }) {
     <select aria-label="캘린더 선택" value={active} onChange={event => setActive(event.target.value)}>
       <option value="">내 캘린더</option>{calendars.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
     </select>
-    <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>공유 관리</button>
+    <button aria-label="공유 관리" title="공유 관리" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><Settings2 size={16}/></button>
     {expanded && <div className="sharing-panel">
       <form onSubmit={event => submit(event, name => create({ name, invite: crypto.randomUUID() }))}>
         <input required maxLength={50} name="value" aria-label="공유 캘린더 이름" placeholder="캘린더 이름"/>
@@ -471,13 +502,13 @@ function Editor({ dialog, setDialog, categories, day, journal, theme, logout, sh
   return <dialog onCancel={event => { event.preventDefault(); if (!busy) setDialog(null); }} aria-labelledby="editor-title"><form onSubmit={submit}>
     <div className="panelhead"><h2 id="editor-title">{names[dialog.type]}</h2><button type="button" aria-label="닫기" disabled={busy} onClick={() => setDialog(null)}><X size={20}/></button></div>
     {dialog.type === "task" && <>
-      <label>일정 제목<input name="title" required maxLength={160} defaultValue={task?.title} placeholder="예: 오후 7시 토익 복습"/></label>
+      <label>일정 제목<input name="title" required maxLength={160} defaultValue={task?.title ?? dialog.draft?.title} placeholder="예: 오후 7시 토익 복습"/></label>
       <label className="inline"><input type="checkbox" checked={undated} onChange={event => setUndated(event.target.checked)}/>언젠가 할 일</label>
       <div className="formgrid"><label>시작일<input name="date" required={!undated} disabled={undated} type="date" defaultValue={task?.date || dialog.date || day}/></label><label>종료일<input name="end" disabled={undated} type="date" defaultValue={task?.end || dialog.end}/></label></div>
-      <div className="formgrid"><label>시간<input name="time" type="time" defaultValue={task?.time}/></label><label>반복<select aria-label="반복" name="repeat" disabled={undated} defaultValue={task?.repeat || "none"}>{Object.entries(repeats).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label></div>
-      <label>카테고리<select aria-label="카테고리" name="category" defaultValue={task?.category || ""}><option value="">미분류</option>{categories.map(item => <option key={item.key} value={item.key}>{item.name}</option>)}</select></label>
+      <div className="formgrid"><label>시간<input name="time" type="time" defaultValue={task?.time ?? dialog.draft?.time}/></label><label>반복<select aria-label="반복" name="repeat" disabled={undated} defaultValue={task?.repeat || "none"}>{Object.entries(repeats).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label></div>
+      <label>카테고리<select aria-label="카테고리" name="category" defaultValue={task?.category ?? dialog.draft?.category ?? ""}><option value="">미분류</option>{categories.map(item => <option key={item.key} value={item.key}>{item.name}</option>)}</select></label>
       <label>{cloud && !shared ? "알림 (한국 시간)" : "앱 내 알림"}<select name="remind" disabled={undated} defaultValue={task?.remind ? "0" : task?.remind ?? "auto"}><option value="auto">시각 입력 시 자동</option><option value="">사용 안 함</option><option value="0">1시간 전과 5분 전</option></select></label>
-      <label>메모<textarea name="note" maxLength={4000} defaultValue={task?.note}/></label>
+      <label>메모<textarea name="note" maxLength={4000} defaultValue={task?.note ?? dialog.draft?.note}/></label>
     </>}
     {dialog.type === "category" && <><label><Tag size={15}/> 이름<input name="name" required maxLength={40}/></label><label>색상<input type="color" name="color" defaultValue="#1d7567"/></label></>}
     {dialog.type === "journal" && <><label>일기 내용<textarea name="text" maxLength={8000} rows={5} defaultValue={journal?.text}/></label><label>사진 첨부<input type="file" name="photo" accept="image/png,image/jpeg,image/webp,image/gif"/></label>{journal?.photo && <label className="inline"><input type="checkbox" name="removePhoto"/>기존 사진 제거</label>}</>}
