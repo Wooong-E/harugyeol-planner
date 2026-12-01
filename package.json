@@ -1,0 +1,35 @@
+{
+  "name": "personal-planner",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "node --test tests/calendar.test.js tests/serviceWorker.test.js",
+    "dev": "vite",
+    "build": "vite build",
+    "e2e": "playwright test",
+    "test:backend": "vitest run tests/backend.test.ts tests/reminders.test.ts --environment edge-runtime",
+    "preview": "vite preview"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "dependencies": {
+    "@convex-dev/auth": "2.1.0",
+    "convex": "^1.51.0",
+    "lucide-react": "^1.85.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.0",
+    "web-push": "^4.0.0"
+  },
+  "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.11",
+    "@types/web-push": "^3.6.4",
+    "convex-test": "^0.0.75",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true
+}

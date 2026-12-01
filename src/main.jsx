@@ -1,0 +1,436 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { ConvexReactClient, useMutation, useQuery, useConvexAuth } from "convex/react";
+import { anyApi } from "convex/server";
+import { ConvexAuthProvider, useAuthActions } from "@convex-dev/auth/react";
+import { useSignInWithUsernamePassword, useSignUpWithUsernamePassword } from "@convex-dev/auth/methods/username-password/react";
+import { useOauth, useSignInWithGoogle } from "@convex-dev/auth/methods/google/react";
+import { DEFAULT_MIN_PASSWORD_LENGTH } from "@convex-dev/auth/methods/username-password";
+import { CalendarDays, CircleCheck, BookOpen, Plus, ChevronLeft, ChevronRight, Search, Settings2, Cloud, Tag, X, SlidersHorizontal } from "lucide-react";
+import { addDays, dateKey, monthGrid, occurs, parseDate, extractTime } from "./calendar.js";
+import { pushPublicKey, supportsPush, currentSubscription, enableSubscription, disableSubscription } from "./pushClient.js";
+import "./style.css";
+
+const defaults = [
+  { key: "toeic", kind: "category", name: "토익", color: "#117768" },
+  { key: "coding", kind: "category", name: "코딩테스트", color: "#5651a4" },
+  { key: "personal", kind: "category", name: "개인", color: "#a15d2b" },
+];
+const weekday = ["일", "월", "화", "수", "목", "금", "토"];
+const repeats = { none: "반복 없음", daily: "매일", weekly: "매주", monthly: "매월", yearly: "매년" };
+const localKey = "harugyeol-v1";
+const load = () => { try { return JSON.parse(localStorage.getItem(localKey) || "[]"); } catch { return []; } };
+
+function Local() {
+  const [rows, setRows] = useState(load);
+  useEffect(() => {
+    const sync = (event) => { if (event.key === localKey) setRows(load()); };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
+  async function change({ key, kind, patch, remove, toggle, date }) {
+    const current = load();
+    const old = current.find(row => row.key === key);
+    const data = { ...old, ...patch, key, kind };
+    if (toggle) {
+      const dates = old?.[toggle] || [];
+      data[toggle] = dates.includes(date) ? dates.filter(value => value !== date) : [...dates, date];
+    }
+    const next = current.filter(row => row.key !== key);
+    if (!remove) next.push(data);
+    localStorage.setItem(localKey, JSON.stringify(next));
+    setRows(next);
+  }
+  return <Planner rows={rows} change={change} cloud={false} />;
+}
+
+function CloudPlanner() {
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const [active, setActive] = useState("");
+  const calendars = useQuery(anyApi.calendars.list, isAuthenticated ? {} : "skip");
+  const rows = useQuery(anyApi.records.list, isAuthenticated ? active ? { calendar: active } : {} : "skip");
+  const create = useMutation(anyApi.calendars.create);
+  const join = useMutation(anyApi.calendars.join);
+  const closeInvites = useMutation(anyApi.calendars.closeInvites);
+  const registerPush = useMutation(anyApi.push.register);
+  const unregisterPush = useMutation(anyApi.push.unregister);
+  const testNotification = useMutation(anyApi.push.testNotification);
+  const change = useMutation(anyApi.records.change);
+  const { signOut } = useAuthActions();
+  const { signIn } = useSignInWithUsernamePassword(anyApi.auth);
+  const { signUp } = useSignUpWithUsernamePassword(anyApi.auth);
+  const { signIn: signInWithGoogle } = useSignInWithGoogle(anyApi.auth);
+  const { flowError } = useOauth();
+  const [signup, setSignup] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (isLoading || (isAuthenticated && !rows)) return <main className="login">플래너를 불러오는 중…</main>;
+  if (isAuthenticated) return <Planner key={active} rows={rows}
+    change={args => change(active ? { ...args, calendar: active } : args)} cloud
+    logout={async () => { try { await disableSubscription(unregisterPush); } catch { /* The device subscription was already closed locally. */ } finally { await signOut(); setActive(""); } }}
+    push={pushPublicKey ? { registerPush, unregisterPush, testNotification } : null}
+    sharing={{ calendars: calendars || [], active, setActive, create, join, closeInvites }}/>;
+
+  return <main className="login"><form onSubmit={async event => {
+    event.preventDefault(); setBusy(true); setError("");
+    try {
+      const data = new FormData(event.currentTarget);
+      const result = await (signup ? signUp : signIn)({ username: data.get("username").trim(), password: data.get("password") });
+      if (result.status !== "complete") {
+        const code = result.userError.error;
+        setError(code === "USERNAME_TAKEN" ? "이미 사용 중인 아이디예요." :
+          code === "PASSWORD_TOO_COMMON" ? "추측하기 어려운 비밀번호를 입력해 주세요." :
+          code === "RATE_LIMITED" ? "시도가 너무 많아요. 잠시 뒤 다시 시도해 주세요." :
+          "아이디와 비밀번호를 확인하고 다시 시도해 주세요.");
+      }
+    }
+    catch { setError("로그인 정보를 확인하고 다시 시도해 주세요."); }
+    finally { setBusy(false); }
+  }}>
+    <Brand /><h1>{signup ? "계정 만들기" : "로그인"}</h1>
+    <p>같은 계정으로 PC와 휴대폰을 연결하세요.</p>
+    <label>아이디<input required name="username" autoComplete="username" autoCapitalize="none"/></label>
+    <label>비밀번호<input required minLength={signup ? DEFAULT_MIN_PASSWORD_LENGTH : undefined} type="password" name="password" autoComplete={signup ? "new-password" : "current-password"}/></label>
+
+    {(error || flowError) && <p role="alert">{error || (flowError.error === "ACCESS_DENIED" ? "Google 로그인이 취소됐어요." : "Google 로그인을 완료할 수 없어요. 다시 시도해 주세요.")}</p>}
+    <button className="primary" disabled={busy}>{signup ? "가입" : "로그인"}</button>
+    {import.meta.env.VITE_GOOGLE_LOGIN === "true" && <button className="google-login" type="button" disabled={busy} onClick={async () => {
+      setBusy(true); setError("");
+      try {
+        const result = await signInWithGoogle();
+        if (result.status !== "redirect") setError("Google 로그인을 시작할 수 없어요. 다시 시도해 주세요.");
+      } catch { setError("Google 로그인을 시작할 수 없어요. 다시 시도해 주세요."); }
+      finally { setBusy(false); }
+    }}>Google로 로그인</button>}
+    <button type="button" onClick={() => { setError(""); setSignup(!signup); }}>{signup ? "로그인 화면" : "계정 만들기"}</button>
+  </form></main>;
+}
+
+function Brand() {
+  return <div className="brand"><span><CalendarDays size={21}/></span><div><strong>하루결</strong><small>개인 플래너</small></div></div>;
+}
+const formatDay = key => new Intl.DateTimeFormat("ko", { month: "long", day: "numeric", weekday: "long" }).format(parseDate(key));
+
+function Planner({ rows, change, cloud, logout, sharing, push }) {
+  const today = dateKey();
+  const [day, setDay] = useState(() => {
+    const date = new URLSearchParams(window.location.search).get("date");
+    return date && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(+parseDate(date)) && dateKey(parseDate(date)) === date ? date : today;
+  });
+  const [view, setView] = useState("calendar");
+  const [sort, setSort] = useState("time");
+  const [filter, setFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const [someday, setSomeday] = useState(false);
+  const [rangeStart, setRangeStart] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
+
+  const [dialog, setDialog] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [reminders, setReminders] = useState([]);
+  const tasks = rows.filter(row => row.kind === "task");
+  useEffect(() => {
+    function checkReminders() {
+      const now = new Date();
+      const date = dateKey(now);
+      const minutes = now.getHours() * 60 + now.getMinutes();
+      const seen = new Set(JSON.parse(sessionStorage.getItem("harugyeol-reminders") || "[]"));
+      const fresh = tasks.filter(task => {
+        if (!task.time || task.remind == null || task.remind === "" || task.done?.includes(date) || !occurs(task, date)) return false;
+        const [hour, minute] = task.time.split(":").map(Number);
+        return hour * 60 + minute - Number(task.remind) === minutes && !seen.has(task.key + ":" + date + ":" + minutes);
+      });
+      if (!fresh.length) return;
+      fresh.forEach(task => seen.add(task.key + ":" + date + ":" + minutes));
+      sessionStorage.setItem("harugyeol-reminders", JSON.stringify([...seen].filter(key => key.includes(":" + date + ":"))));
+      setReminders(items => [...items, ...fresh.map(task => task.title)]);
+    }
+    checkReminders();
+    const id = setInterval(checkReminders, 10_000);
+    return () => clearInterval(id);
+  }, [rows]);
+  const categories = [...defaults, ...rows.filter(row => row.kind === "category")];
+  const journal = rows.find(row => row.key === "journal:" + day);
+  const theme = rows.find(row => row.key === "appearance")?.theme || "forest";
+  const category = key => categories.find(item => item.key === key);
+  const nav = [["calendar", "캘린더", CalendarDays], ["tasks", "할 일", CircleCheck]];
+  if (!sharing?.active) nav.push(["journal", "일기", BookOpen]);
+  const visible = tasks.filter(task => (!filter || task.category === filter) && task.title.toLowerCase().includes(search.trim().toLowerCase()));
+  const agenda = visible.filter(task => occurs(task, day)).sort((a, b) => sort === "category"
+    ? (category(a.category)?.name || "").localeCompare(category(b.category)?.name || "", "ko")
+    : (a.time || "99").localeCompare(b.time || "99"));
+  const completed = agenda.filter(task => task.done?.includes(day)).length;
+  function moveMonth(amount) {
+    const date = parseDate(day.slice(0, 7) + "-01");
+    date.setMonth(date.getMonth() + amount);
+    setDay(dateKey(date));
+  }
+  function open(value) { setError(""); setDialog(value); }
+  async function save(args, close = false) {
+    setError(""); setBusy(true);
+    try { await change(args); if (close) setDialog(dialog?.fromDay ? { type: "day" } : null); return true; }
+    catch { setError("저장하지 못했어요. 연결 또는 기기 저장 공간을 확인하고 다시 시도해 주세요."); return false; }
+    finally { setBusy(false); }
+  }
+  function list(items, dated, fromDay = false) {
+    return items.length ? <div className="task-list">{items.map(task => {
+      const date = dated ? day : task.date || "someday";
+      const done = !!task.done?.includes(date);
+      return <div className="task" key={task.key} style={{ "--category": category(task.category)?.color || "#587b75" }}>
+        <button className="check" disabled={busy} aria-label={task.title + (done ? " 완료 취소" : " 완료")} aria-pressed={done}
+          onClick={() => save({ key: task.key, kind: "task", patch: {}, toggle: "done", date })}>{done ? "✓" : ""}</button>
+        <button className={"taskname" + (done ? " done" : "")} onClick={() => open({ type: "task", task, fromDay })}>
+          <strong>{task.title}</strong><small>{[!dated && task.date, task.time, category(task.category)?.name, task.repeat !== "none" && repeats[task.repeat]].filter(Boolean).join(" · ")}</small>
+        </button>
+      </div>;
+    })}</div> : <div className="empty"><CircleCheck size={27}/><p>표시할 일정이 없어요.</p>{!fromDay && <button onClick={() => open({ type: "task" })}>일정 추가</button>}</div>;
+  }
+  return <div className={"shell " + theme + (view === "calendar" ? " calendar-view" : "")}>
+    <aside className="sidebar"><Brand /><nav aria-label="메뉴">{nav.map(([id, label, Icon]) =>
+      <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}><Icon size={19}/>{label}</button>
+    )}</nav><div className="sidebar-bottom"><button onClick={() => open({ type: "settings" })}><Settings2 size={18}/>설정</button><small><Cloud size={15}/>{cloud ? "Convex 동기화" : "이 브라우저에 저장"}</small></div></aside>
+    <main className="workspace">
+      <header className="pagehead"><div><p>{view === "calendar" ? day.slice(0, 4) + "년 · 하루결" : formatDay(today)}</p><h1>{view === "calendar" ? <><span className="sr-only">캘린더 </span>{Number(day.slice(5, 7))}월</> : nav.find(([id]) => id === view)[1]}</h1></div><button className="primary" onClick={() => open({ type: view === "journal" ? "journal" : "task" })}><Plus size={18}/>{view === "journal" ? "일기 쓰기" : "새 일정"}</button></header>
+      {sharing && <SharedCalendars sharing={sharing}/>}
+      {reminders.length > 0 && <section className="reminder" role="status"><span>일정 알림 · {reminders.join(", ")}</span><button onClick={() => setReminders([])}>닫기</button></section>}
+      {error && !dialog && <p role="alert" className="error">{error}</p>}
+      {view !== "journal" && <section className={"filters" + (showFilters ? " filters-open" : "")} id="schedule-filters" aria-label="일정 필터"><label className="search"><Search size={17}/><input aria-label="일정 검색" placeholder="일정 검색" value={search} onChange={event => setSearch(event.target.value)}/></label><div className="chips">
+        <button aria-pressed={!filter} onClick={() => setFilter("")}>전체</button>
+        {categories.map(item => <button key={item.key} aria-pressed={filter === item.key} onClick={() => setFilter(item.key)}><i style={{ background: item.color }}/>{item.name}</button>)}
+        <button aria-label="카테고리 추가" onClick={() => open({ type: "category" })}><Plus size={15}/></button>
+      </div></section>}
+      <div className="board">
+        {view !== "tasks" && <section className="panel calendar">
+          <div className="panelhead calendar-tools">{view === "calendar" ? <button className="filter-toggle" aria-controls="schedule-filters" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}><SlidersHorizontal size={17}/>검색·필터{(filter || search) && <span className="filter-active" aria-label="적용 중"/>}</button> : <h2>{day.slice(0, 4)}년 {Number(day.slice(5, 7))}월</h2>}<div className="monthnav">
+            <button onClick={() => setDay(today)}>오늘</button><button aria-label="이전 달" onClick={() => moveMonth(-1)}><ChevronLeft size={19}/></button><button aria-label="다음 달" onClick={() => moveMonth(1)}><ChevronRight size={19}/></button>
+          </div></div>
+          {view === "calendar" && <div className="range"><button aria-pressed={!!rangeStart} onClick={() => setRangeStart(rangeStart ? "" : day)}>{rangeStart ? "기간 선택 취소" : "선택한 날짜부터 기간 지정"}</button>{rangeStart && <span>달력에서 종료일을 선택하세요.</span>}</div>}
+          <div className="grid">{weekday.map(name => <span className="weekday" key={name}>{name}</span>)}
+            {monthGrid(day).map((key, index) => {
+              const entries = view === "journal" ? rows.filter(row => row.key === "journal:" + key) : visible.filter(task => occurs(task, key));
+              const numberClass = index % 7 === 0 ? " sunday" : index % 7 === 6 ? " saturday" : "";
+              const cellClass = "day-cell" + numberClass + (key.slice(0, 7) !== day.slice(0, 7) ? " outside" : "");
+              return <button key={key} aria-label={key} aria-description={entries.length ? entries.length + "개 기록" : undefined} aria-current={key === today ? "date" : undefined} aria-pressed={key === day} className={cellClass} onClick={event => {
+                  if (rangeStart || event.shiftKey) {
+                    const [date, end] = [rangeStart || day, key].sort();
+                    setRangeStart(""); setDay(date); open({ type: "task", date, end });
+                  } else {
+                    setDay(key);
+                    if (view === "calendar") open({ type: "day" });
+                  }
+                }}>
+                <span className="day-number">{Number(key.slice(8))}</span>
+                <span className="cell-entries" aria-hidden="true">{entries.slice(0, 4).map(item =>
+                  <span className={"cell-entry" + (item.done?.includes(key) ? " cell-entry-done" : "")}
+                    key={item.key} style={{ "--entry-color": category(item.category)?.color || "#398173" }} title={item.title || "일기"}>{item.title || "일기"}</span>
+                )}{entries.length > 4 && <span className="cell-more">+{entries.length - 4}</span>}</span>
+              </button>;
+            })}
+          </div>
+        </section>}
+        {view === "calendar" && <section className="panel agenda"><div className="panelhead"><div><h2>{formatDay(day)}</h2><p>{agenda.length}개 일정 · {completed}개 완료</p></div><select aria-label="정렬" value={sort} onChange={event => setSort(event.target.value)}><option value="time">시간순</option><option value="category">카테고리순</option></select></div>{list(agenda, true)}</section>}
+        {view === "tasks" && <section className="panel agenda all"><div className="panelhead"><h2>등록된 일정</h2><button aria-pressed={someday} onClick={() => setSomeday(!someday)}>{someday ? "모든 일정 보기" : "언젠가 할 일만 보기"}</button></div>{list(visible.filter(task => !someday || !task.date).sort((a, b) => a.date.localeCompare(b.date)), false)}</section>}
+        {view === "journal" && <section className="panel agenda"><div className="panelhead"><h2>{formatDay(day)}</h2></div>{journal ? <div className="journal"><p>{journal.text}</p>{journal.photo && <img src={journal.photo} alt="일기 사진"/>}<button onClick={() => open({ type: "journal" })}>일기 수정</button></div> : <div className="empty"><BookOpen size={27}/><p>아직 작성한 일기가 없어요.</p><button onClick={() => open({ type: "journal" })}>일기 쓰기</button></div>}</section>}
+      </div>
+    </main>
+    {dialog?.type === "day" && <DaySheet day={day} agenda={list(agenda, true, true)} categories={categories} initialCategory={filter} busy={busy} error={error}
+      close={() => setDialog(null)} details={() => open({ type: "task", date: day, fromDay: true })}
+      onAdd={(title, category, time) => save({ key: crypto.randomUUID(), kind: "task", patch: { title, date: day, category, time, remind: time ? "0" : "", repeat: "none" } })}/>}
+    {dialog && dialog.type !== "day" && <Editor key={dialog.type} dialog={dialog}
+      setDialog={value => setDialog(value ?? (dialog.fromDay ? { type: "day" } : null))}
+      categories={categories} day={day} journal={journal} theme={theme} logout={logout}
+      shared={!!sharing?.active} cloud={cloud} push={push} save={save} busy={busy} error={error}/>}
+
+  </div>;
+}
+
+function DaySheet({ day, agenda, categories, initialCategory, busy, error, close, details, onAdd }) {
+  const ref = useRef(null);
+  const [title, setTitle] = useState("");
+  const [category, setCategory] = useState(initialCategory);
+  const time = extractTime(title);
+  useEffect(() => {
+    const sheet = ref.current;
+    sheet.showModal();
+    const viewport = window.visualViewport;
+    const adjust = () => {
+      const inset = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+      sheet.style.setProperty("--keyboard-inset", inset + "px");
+    };
+    adjust();
+    viewport?.addEventListener("resize", adjust);
+    viewport?.addEventListener("scroll", adjust);
+    return () => {
+      viewport?.removeEventListener("resize", adjust);
+      viewport?.removeEventListener("scroll", adjust);
+    };
+  }, []);
+  return <dialog ref={ref} className="day-sheet" aria-labelledby="day-sheet-title"
+    onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
+    <header className="panelhead"><h2 id="day-sheet-title">{formatDay(day)}</h2>
+      <button type="button" aria-label="날짜 닫기" disabled={busy} onClick={close}><X size={20}/></button>
+    </header>
+    <div className="day-items">{agenda}</div>
+    <form className="quick-add" onSubmit={async event => {
+      event.preventDefault();
+      if (title.trim() && await onAdd(title.trim(), category, time)) setTitle("");
+    }}>
+      <label>할 일 추가<input value={title} required maxLength={160} onChange={event => setTitle(event.target.value)} placeholder="예: 토익 복습 20:00"/></label>
+      {time && <small role="status">인식한 시각 {time} · 한국 시간</small>}
+      <div className="quick-tools"><select aria-label="빠른 카테고리" value={category} onChange={event => setCategory(event.target.value)}>
+        <option value="">카테고리</option>{categories.map(item => <option key={item.key} value={item.key}>{item.name}</option>)}
+      </select><button type="button" disabled={busy} onClick={details}>상세 설정</button>
+      <button className="primary" disabled={busy || !title.trim()}><Plus size={16}/>추가</button></div>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </dialog>;
+}
+
+function PushSettings({ push }) {
+  const [enabled, setEnabled] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState("");
+  const supported = supportsPush();
+  useEffect(() => { currentSubscription().then(value => setEnabled(!!value)).catch(() => {}); }, []);
+  async function change(action) {
+    setPending(true); setMessage("");
+    try {
+      if (action === "enable") { await enableSubscription(push.registerPush); setEnabled(true); }
+      if (action === "disable") { await disableSubscription(push.unregisterPush); setEnabled(false); }
+      if (action === "test") {
+        const current = await currentSubscription();
+        if (!current) throw new Error("이 기기의 알림을 먼저 켜 주세요.");
+        await push.testNotification({ endpoint: current.endpoint });
+        setMessage("테스트 알림을 요청했어요.");
+      }
+    } catch (error) {
+      setMessage(action === "test" ? "알림 연결을 확인해 주세요. 테스트 발송은 1분마다 가능해요." : error.message);
+    } finally { setPending(false); }
+  }
+  return <section className="push-settings" aria-label="기기 푸시 알림">
+    <strong>이 기기에서 알림 받기</strong>
+    {!supported ? <p>iPhone·iPad에서는 홈 화면에 앱을 추가한 뒤 아이콘으로 열어 주세요.</p> : <>
+      <p>개인 일정의 시각이 되면 알림을 보내요. 일정 제목은 알림에 표시되지 않아요.</p>
+      <div className="quick-tools">
+        <button type="button" disabled={pending} onClick={() => change(enabled ? "disable" : "enable")}>{enabled ? "알림 끄기" : "알림 켜기"}</button>
+        {enabled && <button type="button" disabled={pending} onClick={() => change("test")}>테스트 알림 보내기</button>}
+      </div>
+    </>}
+    {message && <p role="status">{message}</p>}
+  </section>;
+}
+
+function SharedCalendars({ sharing }) {
+  const { calendars, active, setActive, create, join, closeInvites } = sharing;
+  const [expanded, setExpanded] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const invite = calendars.find(calendar => calendar.id === active)?.invite;
+  async function submit(event, action) {
+    event.preventDefault();
+    setError(""); setBusy(true);
+    try {
+      const data = new FormData(event.currentTarget);
+      setActive(await action(data.get("value").trim()));
+    } catch { setError("캘린더 이름 또는 초대 코드를 확인해 주세요."); }
+    finally { setBusy(false); }
+  }
+  return <section className="sharing" aria-label="공유 캘린더">
+    <select aria-label="캘린더 선택" value={active} onChange={event => setActive(event.target.value)}>
+      <option value="">내 캘린더</option>{calendars.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+    </select>
+    <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>공유 관리</button>
+    {expanded && <div className="sharing-panel">
+      <form onSubmit={event => submit(event, name => create({ name, invite: crypto.randomUUID() }))}>
+        <input required maxLength={50} name="value" aria-label="공유 캘린더 이름" placeholder="캘린더 이름"/>
+        <button disabled={busy}>만들기</button>
+      </form>
+      <form onSubmit={event => submit(event, code => join({ invite: code }))}>
+        <input required name="value" aria-label="초대 코드 입력" placeholder="초대 코드"/>
+        <button disabled={busy}>참여</button>
+      </form>
+      {invite && <div><label>이 캘린더 초대 코드<input value={invite} readOnly onFocus={event => event.target.select()}/></label>
+        <button onClick={async () => { try { await closeInvites({ calendar: active }); } catch { setError("초대를 종료할 수 없어요."); } }}>새 초대 닫기</button></div>}
+      {error && <p role="alert">{error}</p>}
+    </div>}
+  </section>;
+}
+
+function Editor({ dialog, setDialog, categories, day, journal, theme, logout, shared, cloud, push, save, busy, error }) {
+  const task = dialog.task;
+  const names = { task: task ? "일정 수정" : "새 일정", category: "카테고리 추가", journal: "일기 쓰기", settings: "설정" };
+  const [inputError, setInputError] = useState("");
+  const [undated, setUndated] = useState(task ? !task.date : false);
+  useEffect(() => {
+    const element = document.querySelector("dialog");
+    element.showModal();
+  }, []);
+  async function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setInputError("");
+    if (dialog.type === "task") {
+      const title = form.get("title").trim(), date = undated ? "" : form.get("date"), end = undated ? "" : form.get("end"), repeat = undated ? "none" : form.get("repeat");
+      const time = form.get("time") || extractTime(title);
+      const reminderChoice = form.get("remind");
+      const remind = undated ? "" : reminderChoice === "auto" ? time ? "0" : "" : reminderChoice;
+      if (remind && (!time || Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) < Number(remind))) {
+        setInputError("알림을 쓰려면 같은 날에 알림을 받을 수 있는 일정 시간을 입력해 주세요."); return;
+      }
+      if (!title || (end && end < date) || (end && end !== date && repeat !== "none")) {
+        setInputError("제목과 날짜를 확인해 주세요. 반복 일정은 하루 단위로 등록할 수 있어요."); return;
+      }
+      await save({ kind: "task", key: task?.key || crypto.randomUUID(), patch: { title, date, end, repeat, time, remind, category: form.get("category"), note: form.get("note").trim() } }, true);
+    }
+    if (dialog.type === "category") {
+      const name = form.get("name").trim();
+      if (!name || categories.some(item => item.name === name)) { setInputError("새 카테고리 이름을 입력해 주세요."); return; }
+      await save({ kind: "category", key: crypto.randomUUID(), patch: { name, color: form.get("color") } }, true);
+    }
+    if (dialog.type === "journal") {
+      const file = form.get("photo");
+      const text = form.get("text").trim();
+      let photo = form.get("removePhoto") ? "" : journal?.photo || "";
+      if (file?.size) {
+        if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type) || file.size > 300_000) {
+          setInputError("300KB 이하의 JPG, PNG, WebP, GIF 사진을 선택해 주세요."); return;
+        }
+        photo = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); }).catch(() => null);
+        if (photo === null) { setInputError("사진을 읽을 수 없어요."); return; }
+      }
+      if (!text && !photo) { setInputError("일기 내용이나 사진을 추가해 주세요."); return; }
+      await save({ kind: "journal", key: "journal:" + day, patch: { date: day, text, photo } }, true);
+    }
+    if (dialog.type === "settings") await save({ kind: "settings", key: "appearance", patch: { theme: form.get("theme") } }, true);
+  }
+  return <dialog onCancel={event => { event.preventDefault(); if (!busy) setDialog(null); }} aria-labelledby="editor-title"><form onSubmit={submit}>
+    <div className="panelhead"><h2 id="editor-title">{names[dialog.type]}</h2><button type="button" aria-label="닫기" disabled={busy} onClick={() => setDialog(null)}><X size={20}/></button></div>
+    {dialog.type === "task" && <>
+      <label>일정 제목<input name="title" required maxLength={160} defaultValue={task?.title} placeholder="예: 오후 7시 토익 복습"/></label>
+      <label className="inline"><input type="checkbox" checked={undated} onChange={event => setUndated(event.target.checked)}/>언젠가 할 일</label>
+      <div className="formgrid"><label>시작일<input name="date" required={!undated} disabled={undated} type="date" defaultValue={task?.date || dialog.date || day}/></label><label>종료일<input name="end" disabled={undated} type="date" defaultValue={task?.end || dialog.end}/></label></div>
+      <div className="formgrid"><label>시간<input name="time" type="time" defaultValue={task?.time}/></label><label>반복<select aria-label="반복" name="repeat" disabled={undated} defaultValue={task?.repeat || "none"}>{Object.entries(repeats).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label></div>
+      <label>카테고리<select aria-label="카테고리" name="category" defaultValue={task?.category || ""}><option value="">미분류</option>{categories.map(item => <option key={item.key} value={item.key}>{item.name}</option>)}</select></label>
+      <label>{cloud && !shared ? "알림 (한국 시간)" : "앱 내 알림"}<select name="remind" disabled={undated} defaultValue={task?.remind ?? "auto"}><option value="auto">시각 입력 시 자동</option><option value="">사용 안 함</option><option value="0">일정 시간</option><option value="5">5분 전</option><option value="15">15분 전</option><option value="30">30분 전</option></select></label>
+      <label>메모<textarea name="note" maxLength={4000} defaultValue={task?.note}/></label>
+    </>}
+    {dialog.type === "category" && <><label><Tag size={15}/> 이름<input name="name" required maxLength={40}/></label><label>색상<input type="color" name="color" defaultValue="#1d7567"/></label></>}
+    {dialog.type === "journal" && <><label>일기 내용<textarea name="text" maxLength={8000} rows={5} defaultValue={journal?.text}/></label><label>사진 첨부<input type="file" name="photo" accept="image/png,image/jpeg,image/webp,image/gif"/></label>{journal?.photo && <label className="inline"><input type="checkbox" name="removePhoto"/>기존 사진 제거</label>}</>}
+    {dialog.type === "settings" && !shared && <label>테마<select name="theme" defaultValue={theme}><option value="forest">포레스트</option><option value="indigo">인디고</option><option value="night">다크</option></select></label>}
+    {dialog.type === "settings" && push && <PushSettings push={push}/>}
+    {(error || inputError) && <p role="alert" className="error">{error || inputError}</p>}
+    <div className="actions">
+      {task && <button type="button" disabled={busy} className="danger" onClick={() => { if (window.confirm("이 일정을 모두 삭제할까요?")) save({ kind: "task", key: task.key, patch: {}, remove: true }, true); }}>전체 삭제</button>}
+      {task?.repeat !== undefined && task.repeat !== "none" && occurs(task, day) && <button type="button" disabled={busy} onClick={() => save({ kind: "task", key: task.key, patch: {}, toggle: "skip", date: day }, true)}>이 날짜만 제외</button>}
+      {dialog.type === "journal" && journal && <button type="button" disabled={busy} className="danger" onClick={() => { if (window.confirm("일기를 삭제할까요?")) save({ kind: "journal", key: journal.key, patch: {}, remove: true }, true); }}>일기 삭제</button>}
+      {dialog.type === "settings" && logout && <button type="button" onClick={logout}>로그아웃</button>}
+      {!(dialog.type === "settings" && shared) && <button className="primary" disabled={busy}>저장</button>}
+    </div>
+  </form></dialog>;
+}
+
+const url = import.meta.env.VITE_CONVEX_URL;
+const app = url ? <ConvexAuthProvider client={new ConvexReactClient(url)} api={anyApi.auth}><CloudPlanner/></ConvexAuthProvider> : <Local/>;
+createRoot(document.getElementById("root")).render(app);
+if (import.meta.env.PROD && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(console.error);
