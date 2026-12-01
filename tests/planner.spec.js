@@ -219,11 +219,16 @@ test("hold a task, reorder it, and copy or move across dates only on confirmatio
     await page.mouse.down();
     await expect(page.locator(".drag-card")).toBeVisible();
   }
-  async function drop(date, title) {
+  async function drop(date, title, crossCard = false) {
     const box = await page.getByRole("button", { name: date, exact: true }).boundingBox();
     await startDrag(title);
-    await page.mouse.move(box.x + 5, box.y + box.height / 2, { steps: 8 });
+    await page.mouse.move(crossCard ? 5 : box.x + 5, box.y + box.height / 2, { steps: 8 });
     await expect(page.locator(".day-sheet")).toHaveClass(/carrying-outside/);
+    if (crossCard) {
+      const center = await page.locator(".day-sheet").boundingBox();
+      await page.mouse.move(center.x + center.width / 2, box.y + box.height / 2, { steps: 8 });
+      await expect(page.locator(".day-sheet")).toHaveClass(/carrying-outside/);
+    }
     await page.mouse.up();
     await expect(sheet.getByRole("button", { name: "이동", exact: true })).toBeVisible();
   }
@@ -253,11 +258,52 @@ test("hold a task, reorder it, and copy or move across dates only on confirmatio
   await expect.poll(labels).toEqual(["첫 번째"]);
   await closeDay(page);
   await openDay("2026-12-02");
-  await drop("2026-12-13", "두 번째");
+  await drop("2026-12-09", "두 번째", true);
   await sheet.getByRole("button", { name: "이동", exact: true }).click();
-  await openDay("2026-12-13");
+  await openDay("2026-12-09");
   await expect.poll(labels).toEqual(["두 번째"]);
   await closeDay(page);
   await openDay("2026-12-02");
   await expect.poll(labels).toEqual(["첫 번째"]);
+});
+
+test("touch swipe reveals pin and delete without opening the editor", async ({ page, context, isMobile }) => {
+  test.skip(!isMobile, "Touch gestures");
+  await page.goto("/");
+  const today = page.locator(".day-cell[aria-current=date]");
+  await today.tap();
+  const sheet = page.getByRole("dialog");
+  for (const title of ["첫 번째", "맨 위로 보낼 항목"]) {
+    await sheet.getByRole("button", { name: "할 일 추가", exact: true }).tap();
+    await sheet.getByLabel("할 일 추가").fill(title);
+    await sheet.getByRole("button", { name: "추가", exact: true }).tap();
+    await expect(sheet.getByText(title, { exact: true })).toBeVisible();
+  }
+  const session = await context.newCDPSession(page);
+  async function swipe(title, offset) {
+    const task = await sheet.getByRole("button", { name: title, exact: true }).boundingBox();
+    const x = task.x + task.width / 2, y = task.y + task.height / 2;
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + offset, y }] });
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  await swipe("맨 위로 보낼 항목", 75);
+  async function tapAction(name) {
+    const action = sheet.getByRole("button", { name });
+    await expect(action).toBeVisible();
+    const box = await action.boundingBox();
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  await tapAction("맨 위로 보낼 항목 맨 위로");
+  await expect(sheet.locator(".taskname strong")).toHaveText(["맨 위로 보낼 항목", "첫 번째"]);
+  await page.reload();
+  await today.tap();
+  await expect(sheet.locator(".taskname strong")).toHaveText(["맨 위로 보낼 항목", "첫 번째"]);
+  await swipe("첫 번째", -75);
+  await tapAction("첫 번째 삭제");
+  await expect(sheet.locator(".taskname strong")).toHaveText(["맨 위로 보낼 항목"]);
+  await page.reload();
+  await today.tap();
+  await expect(sheet.locator(".taskname strong")).toHaveText(["맨 위로 보낼 항목"]);
 });

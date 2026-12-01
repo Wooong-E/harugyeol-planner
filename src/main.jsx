@@ -7,7 +7,7 @@ import { ConvexAuthProvider, useAuthActions } from "@convex-dev/auth/react";
 import { useSignInWithUsernamePassword, useSignUpWithUsernamePassword } from "@convex-dev/auth/methods/username-password/react";
 import { useOauth, useSignInWithGoogle } from "@convex-dev/auth/methods/google/react";
 import { DEFAULT_MIN_PASSWORD_LENGTH } from "@convex-dev/auth/methods/username-password";
-import { CalendarDays, CircleCheck, BookOpen, Plus, ChevronLeft, ChevronRight, Search, Settings2, Cloud, Tag, X, SlidersHorizontal, Clock, Send, NotebookPen, CalendarRange } from "lucide-react";
+import { CalendarDays, CircleCheck, BookOpen, Plus, ChevronLeft, ChevronRight, Search, Settings2, Cloud, Tag, X, SlidersHorizontal, Clock, Send, NotebookPen, CalendarRange, Pin, Trash2 } from "lucide-react";
 import { addDays, dateKey, monthGrid, occurs, parseDate, extractTime } from "./calendar.js";
 import { pushPublicKey, supportsPush, currentSubscription, enableSubscription, disableSubscription } from "./pushClient.js";
 import { nextReminder } from "../convex/reminderTime.ts";
@@ -189,10 +189,10 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
   const nav = [["calendar", "캘린더", CalendarDays], ["tasks", "할 일", CircleCheck]];
   if (!sharing?.active) nav.push(["journal", "일기", BookOpen]);
   const visible = tasks.filter(task => (!filter || task.category === filter) && task.title.toLowerCase().includes(search.trim().toLowerCase()));
-  function forDay(date) {
+  function forDay(date, source = visible) {
     const ordered = rows.find(row => row.key === "day-order:" + date)?.keys ?? [];
     const rank = new Map(ordered.map((key, index) => [key, index]));
-    return visible.filter(task => occurs(task, date)).sort((a, b) => (rank.get(a.key) ?? Infinity) - (rank.get(b.key) ?? Infinity) || (a.time || "99").localeCompare(b.time || "99"));
+    return source.filter(task => occurs(task, date)).sort((a, b) => (rank.get(a.key) ?? Infinity) - (rank.get(b.key) ?? Infinity) || (a.time || "99").localeCompare(b.time || "99"));
   }
   const agenda = forDay(day);
   function adjacentMonth(amount) {
@@ -212,7 +212,15 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
     return items.length ? <div className="task-list">{items.map(task => {
       const date = dated ? day : task.date || "someday";
       const done = !!task.done?.includes(date);
-      return <div className={"task" + (gesture?.drag?.task.key === task.key ? " lifted" : "")} data-drag-task={fromDay ? task.key : undefined} key={task.key} style={{ "--category": category(task.category)?.color || "#587b75" }}>
+      const swipe = gesture?.swipe?.key === task.key ? gesture.swipe : null;
+      function applySwipe() {
+        if (swipe.x > 0) return gesture.pin(task);
+        gesture.closeSwipe();
+        const repeated = (task.repeat && task.repeat !== "none") || (task.end && task.end !== task.date);
+        return save({ key: task.key, kind: "task", patch: {}, ...(repeated ? { toggle: "skip", date } : { remove: true }) });
+      }
+      const body = <div className="task">
+
         <button className="check" disabled={busy} aria-label={task.title + (done ? " 완료 취소" : " 완료")} aria-pressed={done}
           onClick={() => save({ key: task.key, kind: "task", patch: {}, toggle: "done", date })}>
           <span className="check-ring" aria-hidden="true"/>
@@ -220,9 +228,29 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
             <path d="M4 10.5 8 14.5 16 5.5" pathLength="1"/>
           </svg>
         </button>
-        <button className={"taskname" + (done ? " done" : "")} onPointerDown={gesture ? event => { if (!busy) gesture.begin(event, task); } : undefined} onContextMenu={gesture ? event => event.preventDefault() : undefined} onClick={() => open({ type: "task", task, fromDay })}>
+        <button className={"taskname" + (done ? " done" : "")} onPointerDown={gesture ? event => { if (!busy) gesture.begin(event, task); } : undefined} onContextMenu={gesture ? event => event.preventDefault() : undefined} onKeyDown={gesture ? event => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          event.preventDefault();
+          gesture.reveal(task, event.key === "ArrowRight" ? 1 : -1);
+        } : undefined} onClick={() => {
+          if (swipe) gesture.closeSwipe();
+          else open({ type: "task", task, fromDay });
+        }}>
           <strong>{task.title}</strong><small>{[!dated && task.date, task.time, category(task.category)?.name, task.repeat !== "none" && repeats[task.repeat]].filter(Boolean).join(" · ")}</small>
         </button>
+      </div>;
+      return <div className={"task-row" + (gesture?.drag?.task.key === task.key ? " lifted" : "") + (swipe?.moving ? " swiping" : "")}
+        data-drag-task={fromDay ? task.key : undefined} key={task.key} style={{ "--category": category(task.category)?.color || "#587b75", "--task-slide": (swipe?.x ?? 0) + "px" }}>
+        {swipe && !swipe.moving && <button className={"task-action " + (swipe.x > 0 ? "pin" : "delete")} type="button" disabled={busy}
+          aria-label={task.title + (swipe.x > 0 ? " 맨 위로" : " 삭제")}
+          onPointerUp={event => {
+            if (event.pointerType !== "touch" || !event.isPrimary) return;
+            const box = event.currentTarget.getBoundingClientRect();
+            if (event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom) applySwipe();
+          }}
+          onClick={event => { if (event.nativeEvent.pointerType !== "touch") applySwipe(); }}>{swipe.x > 0 ? <Pin size={20}/> : <Trash2 size={20}/>}</button>}
+        {swipe?.moving && <span className={"task-action " + (swipe.x > 0 ? "pin" : "delete")} aria-hidden="true">{swipe.x > 0 ? <Pin size={20}/> : <Trash2 size={20}/>}</span>}
+        {body}
       </div>;
     })}</div> : <div className="empty"><CircleCheck size={27}/><p>표시할 일정이 없어요.</p></div>;
   }
@@ -287,8 +315,11 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
       finally { setBusy(false); }
     }}/>}
     {dialog?.type === "day" && <DaySheet day={day} items={agenda} renderAgenda={(items, drag) => list(items, true, true, drag)}
-      onReorder={async keys => {
-        try { await reorderDay({ date: day, keys }); return true; }
+      onReorder={async (keys, pin) => {
+        const all = forDay(day, tasks).map(task => task.key);
+        const reordered = keys.values();
+        const ordered = pin ? [pin, ...all.filter(key => key !== pin)] : all.map(key => keys.includes(key) ? reordered.next().value : key);
+        try { await reorderDay({ date: day, keys: ordered }); return true; }
         catch { setError("순서를 저장하지 못했어요."); return false; }
       }}
       onDrop={(task, to, x, y) => { setDialog(null); if (to !== day) setPlacement({ task, from: day, to, x, y }); }}

@@ -141,7 +141,7 @@ dialog .inline { display:flex; gap:7px; align-items:center; }
 .day-sheet .taskname strong { font-weight:650; line-height:1.45; }
 .day-sheet .taskname small:empty { display:none; }
 .day-sheet .check { order:2; }
-.day-sheet .task { margin:8px 14px; padding:5px 10px; border:0; border-inline-start:3px solid var(--category); border-radius:9px; background:color-mix(in srgb, var(--category) 8%, var(--paper)); }
+.day-sheet .task { position:relative; transform:translateX(var(--task-slide, 0px)); transition:transform 160ms ease; padding:5px 10px; border:0; border-inline-start:3px solid var(--category); border-radius:9px; background:color-mix(in srgb, var(--category) 8%, var(--paper)); }
 .day-items { overflow:auto; overscroll-behavior:contain; }
 .push-settings p { color:var(--muted); }
 .quick-tools { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
@@ -184,7 +184,7 @@ dialog .inline { display:flex; gap:7px; align-items:center; }
 .day-sheet .panelhead { border-radius:21px 21px 0 0; min-height:61px; }
 .day-sheet .taskname { touch-action:none; user-select:none; -webkit-touch-callout:none; }
 .day-sheet .taskname strong { font-size:1rem; }
-.day-sheet .task.lifted { opacity:.26; }
+.day-sheet .task-row.lifted { opacity:.26; }
 .day-sheet.carrying-outside { background:transparent; border-color:transparent; box-shadow:none; }
 .day-sheet.carrying-outside::backdrop { background:transparent; }
 .day-sheet.carrying-outside > :not(.drag-card) { opacity:0; }
@@ -196,7 +196,8 @@ dialog .inline { display:flex; gap:7px; align-items:center; }
 .placement-menu button + button { border-top:1px solid var(--line); border-radius:0 0 8px 8px; }
 @media(max-width:580px) {
  .day-sheet { position:fixed; inset:0; inset-block-end:var(--keyboard-inset, 0px); width:min(86vw,420px); margin:auto; }
- .day-sheet .task { margin:7px 12px; padding:4px 7px; }
+ .day-sheet .task-row { margin:7px 12px; }
+ .day-sheet .task { padding:4px 7px; }
 }
 @media(prefers-reduced-motion:reduce) { .month-track.settling { transition:none; } }
 
@@ -279,3 +280,13 @@ dialog .inline { display:flex; gap:7px; align-items:center; }
 @media(hover:none) {
  .calendar-view:not(.choosing-range) .day-cell:hover:not(:active):not(.drop-target) { background:transparent; }
 }
+
+.day-sheet .task-row { position:relative; overflow:hidden; border-radius:9px; }
+.day-sheet .task-row.swiping .task { transition:none; }
+.task-action { touch-action:manipulation; position:absolute; inset-block:0; width:60px; display:grid; place-items:center; padding:0; border-radius:0; color:#fff; }
+.task-action svg { pointer-events:none; }
+.task-action.pin { left:0; background:var(--accent); }
+.task-action.delete { right:0; background:#ac394a; }
+.task-action:focus-visible { outline-offset:-4px; }
+@media(min-width:581px) { .day-sheet .task-row { margin:8px 14px; } }
+@media(prefers-reduced-motion:reduce) { .day-sheet .task { transition:none; } }
