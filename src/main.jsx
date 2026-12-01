@@ -352,6 +352,7 @@ function DaySheet({ day, items, renderAgenda, onReorder, onDrop, categories, ini
       const keyboard = viewport ? window.innerHeight - viewport.height : 0;
       sheet.style.setProperty("--keyboard-inset", inset + "px");
       sheet.style.setProperty("--viewport-offset", offset + "px");
+      sheet.style.setProperty("--layout-height", window.innerHeight + "px");
       sheet.classList.toggle("keyboard-visible", keyboard > 100);
       if (keyboard > 100) {
         clearTimeout(openingTimer.current);

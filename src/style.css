@@ -205,7 +205,7 @@ dialog .inline { display:flex; gap:7px; align-items:center; }
 .compose-trigger { display:flex; align-items:center; gap:7px; width:100%; min-height:44px; padding-inline:12px; background:var(--soft); color:var(--accent); text-align:left; font-size:.875rem; font-weight:650; }
 .quick-add { grid-area:3 / 1; min-width:0; padding:10px 14px 14px; gap:7px; background:var(--paper); border-top:1px solid var(--line); border-radius:0 0 21px 21px; }
 .quick-add[hidden] { display:none; }
-.day-sheet:has(.quick-add:not([hidden])) .day-footer { visibility:hidden; }
+.day-sheet:has(.quick-add:not([hidden])) .day-footer { display:none; }
 .compose-heading,.compose-tools { display:flex; align-items:center; gap:4px; }
 .compose-heading input { flex:1; border:0; background:transparent; font-size:17px; font-weight:600; min-height:44px; }
 .compose-heading button,.compose-tools button { flex:none; display:grid; place-items:center; padding:0; width:40px; min-height:42px; }
@@ -231,11 +231,21 @@ dialog .inline { display:flex; gap:7px; align-items:center; }
  .day-sheet .taskname strong { font-size:.875rem; }
  .day-sheet .taskname small { font-size:.75rem; }
  :is(html, body):has(.day-sheet.keyboard-visible, .day-sheet .quick-add:not([hidden])) { overflow:hidden; overscroll-behavior:none; }
- .day-sheet:is(.keyboard-visible, :has(.quick-add:not([hidden]))) { top:var(--viewport-offset, 0px); bottom:calc(-1 * var(--viewport-offset, 0px)); height:min(540px,65svh); max-height:calc(100svh - 24px); }
- .day-sheet.opening-keyboard .quick-add { bottom:clamp(220px, 39svh, 340px); }
- .quick-add { position:fixed; inset:auto 0 var(--keyboard-inset, 0px); width:min(100%, 480px); margin-inline:auto; max-height:calc(100dvh - var(--keyboard-inset, 0px)); overflow:auto; border:1px solid var(--line); border-radius:18px 18px 0 0; padding:8px 10px max(10px, env(safe-area-inset-bottom)); box-shadow:0 -8px 30px #20131d26; }
+ .day-sheet[open]:is(.keyboard-visible, .opening-keyboard) {
+   --dock-inset:var(--keyboard-inset, 0px);
+   --visible-bottom:calc(var(--layout-height, 100svh) - var(--dock-inset));
+   top:max(calc(var(--viewport-offset, 0px) + 8px), min(calc(var(--viewport-offset, 0px) + 17.5svh), calc(var(--visible-bottom) - 230px)));
+   bottom:calc(var(--dock-inset) + 6px);
+   height:auto;
+   max-height:none;
+   margin:0 auto;
+ }
+ .day-sheet[open].opening-keyboard { --dock-inset:clamp(220px, 39svh, 340px); }
+ .quick-add { min-height:0; max-height:40svh; overflow:auto; overscroll-behavior:contain; padding:6px 9px 8px; gap:3px; background:color-mix(in srgb, var(--soft) 55%, var(--paper)); }
+ .compose-heading input { min-height:40px; }
  .quick-add input,.quick-add textarea,.compose-tools select { font-size:16px; }
- .quick-add { overscroll-behavior:contain; }
+ .compose-tools { gap:2px; }
+ .compose-tools button { width:36px; min-height:40px; }
  .compose-heading input:focus-visible { outline:1px solid var(--accent); outline-offset:-1px; }
 }
 
