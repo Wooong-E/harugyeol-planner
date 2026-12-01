@@ -172,6 +172,8 @@ test("mobile calendar fits on screen, swipes months and changes tabs", async ({ 
   async function swipe(start, end) {
     await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: start, y: 330 }] });
     await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: end, y: 332 }] });
+    await expect(page.locator(".month-preview")).toBeVisible();
+    await expect(page.locator(".month-track")).not.toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
     await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
   await swipe(290, 110);
@@ -180,4 +182,65 @@ test("mobile calendar fits on screen, swipes months and changes tabs", async ({ 
   await expect(page.getByRole("heading", { level: 1, name: /8월/ })).toBeVisible();
   await page.getByRole("button", { name: "할 일", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "할 일" })).toBeVisible();
+});
+
+test("hold a task, reorder it, and copy or move across dates only on confirmation", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "Mobile card and calendar layout");
+  await page.clock.setFixedTime(new Date(2026, 11, 2, 12));
+  await page.goto("/");
+  const openDay = date => page.getByRole("button", { name: date, exact: true }).click();
+  const sheet = page.getByRole("dialog");
+  const add = async title => {
+    await sheet.getByLabel("할 일 추가").fill(title);
+    await sheet.getByRole("button", { name: "추가", exact: true }).click();
+  };
+  const labels = () => sheet.locator(".taskname strong").allTextContents();
+  const locate = title => sheet.locator(".taskname").filter({ hasText: title });
+  async function startDrag(title) {
+    const item = await locate(title).boundingBox();
+    await page.mouse.move(item.x + item.width / 2, item.y + item.height / 2);
+    await page.mouse.down();
+    await expect(page.locator(".drag-card")).toBeVisible();
+  }
+  async function drop(date, title) {
+    const box = await page.getByRole("button", { name: date, exact: true }).boundingBox();
+    await startDrag(title);
+    await page.mouse.move(box.x + 5, box.y + box.height / 2, { steps: 8 });
+    await expect(page.locator(".day-sheet")).toHaveClass(/carrying-outside/);
+    await page.mouse.up();
+    await expect(sheet.getByRole("button", { name: "이동", exact: true })).toBeVisible();
+  }
+  await openDay("2026-12-02");
+  await add("첫 번째");
+  await add("두 번째");
+  const second = await locate("두 번째").boundingBox();
+  await startDrag("첫 번째");
+  await page.mouse.move(second.x + second.width / 2, second.y + second.height - 3, { steps: 5 });
+  await expect.poll(labels).toEqual(["두 번째", "첫 번째"]);
+  await page.mouse.up();
+  await closeDay(page);
+  await page.reload();
+  await openDay("2026-12-02");
+  await expect.poll(labels).toEqual(["두 번째", "첫 번째"]);
+
+  await drop("2026-12-06", "첫 번째");
+  await page.mouse.click(3, 3);
+  await expect(sheet).toHaveCount(0);
+  await openDay("2026-12-06");
+  await expect.poll(labels).toEqual([]);
+  await closeDay(page);
+  await openDay("2026-12-02");
+  await drop("2026-12-06", "첫 번째");
+  await sheet.getByRole("button", { name: "복사", exact: true }).click();
+  await openDay("2026-12-06");
+  await expect.poll(labels).toEqual(["첫 번째"]);
+  await closeDay(page);
+  await openDay("2026-12-02");
+  await drop("2026-12-13", "두 번째");
+  await sheet.getByRole("button", { name: "이동", exact: true }).click();
+  await openDay("2026-12-13");
+  await expect.poll(labels).toEqual(["두 번째"]);
+  await closeDay(page);
+  await openDay("2026-12-02");
+  await expect.poll(labels).toEqual(["첫 번째"]);
 });

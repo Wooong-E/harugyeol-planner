@@ -10,6 +10,9 @@ import { CalendarDays, CircleCheck, BookOpen, Plus, ChevronLeft, ChevronRight, S
 import { addDays, dateKey, monthGrid, occurs, parseDate, extractTime } from "./calendar.js";
 import { pushPublicKey, supportsPush, currentSubscription, enableSubscription, disableSubscription } from "./pushClient.js";
 import { nextReminder } from "../convex/reminderTime.ts";
+import { placeTask } from "../convex/taskPlacement.ts";
+import MonthSwipe from "./MonthSwipe.jsx";
+import { useTaskDrag } from "./useTaskDrag.js";
 import "./style.css";
 
 const defaults = [
@@ -42,7 +45,20 @@ function Local() {
     localStorage.setItem(localKey, JSON.stringify(next));
     setRows(next);
   }
-  return <Planner rows={rows} change={change} cloud={false} />;
+  function reorderDay({ date, keys }) {
+    return change({ key: "day-order:" + date, kind: "dayOrder", patch: { keys } });
+  }
+  async function place({ key, newKey, from, to, mode }) {
+    const current = load();
+    const task = current.find(row => row.kind === "task" && row.key === key);
+    if (!task) throw new Error("일정을 찾을 수 없어요.");
+    const { placed, replace, source } = placeTask(task, from, to, mode);
+    const next = current.map(row => row.key === key && (replace || source) ? { ...(source ?? placed), key, kind: "task" } : row);
+    if (!replace) next.push({ ...placed, key: newKey, kind: "task" });
+    localStorage.setItem(localKey, JSON.stringify(next));
+    setRows(next);
+  }
+  return <Planner rows={rows} change={change} reorderDay={reorderDay} place={place} cloud={false} />;
 }
 
 function CloudPlanner() {
@@ -57,6 +73,8 @@ function CloudPlanner() {
   const unregisterPush = useMutation(anyApi.push.unregister);
   const testNotification = useMutation(anyApi.push.testNotification);
   const change = useMutation(anyApi.records.change);
+  const reorderDay = useMutation(anyApi.records.reorderDay);
+  const place = useMutation(anyApi.records.place);
   const { signOut } = useAuthActions();
   const { signIn } = useSignInWithUsernamePassword(anyApi.auth);
   const { signUp } = useSignUpWithUsernamePassword(anyApi.auth);
@@ -67,7 +85,9 @@ function CloudPlanner() {
   const [busy, setBusy] = useState(false);
   if (isLoading || (isAuthenticated && !rows)) return <main className="login">플래너를 불러오는 중…</main>;
   if (isAuthenticated) return <Planner key={active} rows={rows}
-    change={args => change(active ? { ...args, calendar: active } : args)} cloud
+    change={args => change(active ? { ...args, calendar: active } : args)}
+    reorderDay={args => reorderDay(active ? { ...args, calendar: active } : args)}
+    place={args => place(active ? { ...args, calendar: active } : args)} cloud
     logout={async () => { try { await disableSubscription(unregisterPush); } catch { /* The device subscription was already closed locally. */ } finally { await signOut(); setActive(""); } }}
     push={pushPublicKey ? { registerPush, unregisterPush, testNotification } : null}
     sharing={{ calendars: calendars || [], active, setActive, create, join, closeInvites }}/>;
@@ -112,7 +132,7 @@ function Brand() {
 }
 const formatDay = key => new Intl.DateTimeFormat("ko", { month: "long", day: "numeric", weekday: "long" }).format(parseDate(key));
 
-function Planner({ rows, change, cloud, logout, sharing, push }) {
+function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push }) {
   const today = dateKey();
   const [day, setDay] = useState(() => {
     const date = new URLSearchParams(window.location.search).get("date");
@@ -120,7 +140,7 @@ function Planner({ rows, change, cloud, logout, sharing, push }) {
   });
   const [view, setView] = useState("calendar");
   const [slide, setSlide] = useState(0);
-  const touchStart = useRef(null);
+  const [placement, setPlacement] = useState(null);
   const [sort, setSort] = useState("time");
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
@@ -159,16 +179,21 @@ function Planner({ rows, change, cloud, logout, sharing, push }) {
   const nav = [["calendar", "캘린더", CalendarDays], ["tasks", "할 일", CircleCheck]];
   if (!sharing?.active) nav.push(["journal", "일기", BookOpen]);
   const visible = tasks.filter(task => (!filter || task.category === filter) && task.title.toLowerCase().includes(search.trim().toLowerCase()));
-  const agenda = visible.filter(task => occurs(task, day)).sort((a, b) => sort === "category"
+  function forDay(date) {
+    const ordered = rows.find(row => row.key === "day-order:" + date)?.keys ?? [];
+    const rank = new Map(ordered.map((key, index) => [key, index]));
+    return visible.filter(task => occurs(task, date)).sort((a, b) => (rank.get(a.key) ?? Infinity) - (rank.get(b.key) ?? Infinity) || (sort === "category"
     ? (category(a.category)?.name || "").localeCompare(category(b.category)?.name || "", "ko")
-    : (a.time || "99").localeCompare(b.time || "99"));
+    : (a.time || "99").localeCompare(b.time || "99")));
+  }
+  const agenda = forDay(day);
   const completed = agenda.filter(task => task.done?.includes(day)).length;
-  function moveMonth(amount) {
-    setSlide(Math.sign(amount));
+  function adjacentMonth(amount) {
     const date = parseDate(day.slice(0, 7) + "-01");
     date.setMonth(date.getMonth() + amount);
-    setDay(dateKey(date));
+    return dateKey(date);
   }
+  function moveMonth(amount) { setSlide(Math.sign(amount)); setDay(adjacentMonth(amount)); }
   function open(value) { setError(""); setDialog(value); }
   async function save(args, close = false) {
     setError(""); setBusy(true);
@@ -176,18 +201,43 @@ function Planner({ rows, change, cloud, logout, sharing, push }) {
     catch { setError("저장하지 못했어요. 연결 또는 기기 저장 공간을 확인하고 다시 시도해 주세요."); return false; }
     finally { setBusy(false); }
   }
-  function list(items, dated, fromDay = false) {
+  function list(items, dated, fromDay = false, gesture = null) {
     return items.length ? <div className="task-list">{items.map(task => {
       const date = dated ? day : task.date || "someday";
       const done = !!task.done?.includes(date);
-      return <div className="task" key={task.key} style={{ "--category": category(task.category)?.color || "#587b75" }}>
+      return <div className={"task" + (gesture?.drag?.task.key === task.key ? " lifted" : "")} data-drag-task={fromDay ? task.key : undefined} key={task.key} style={{ "--category": category(task.category)?.color || "#587b75" }}>
         <button className="check" disabled={busy} aria-label={task.title + (done ? " 완료 취소" : " 완료")} aria-pressed={done}
           onClick={() => save({ key: task.key, kind: "task", patch: {}, toggle: "done", date })}>{done ? "✓" : ""}</button>
-        <button className={"taskname" + (done ? " done" : "")} onClick={() => open({ type: "task", task, fromDay })}>
+        <button className={"taskname" + (done ? " done" : "")} onPointerDown={gesture ? event => { if (!busy) gesture.begin(event, task); } : undefined} onContextMenu={gesture ? event => event.preventDefault() : undefined} onClick={() => open({ type: "task", task, fromDay })}>
           <strong>{task.title}</strong><small>{[!dated && task.date, task.time, category(task.category)?.name, task.repeat !== "none" && repeats[task.repeat]].filter(Boolean).join(" · ")}</small>
         </button>
       </div>;
     })}</div> : <div className="empty"><CircleCheck size={27}/><p>표시할 일정이 없어요.</p></div>;
+  }
+  function renderMonth(month, preview = false) {
+    return <div className={preview ? "grid month-preview-grid" : "grid month-swipe"} style={{ "--weeks": monthGrid(month).length / 7 }}>
+            {weekday.map(name => <span className="weekday" key={name}>{name}</span>)}
+            {monthGrid(month).map((key, index) => {
+              const entries = view === "journal" ? rows.filter(row => row.key === "journal:" + key) : forDay(key);
+              const numberClass = index % 7 === 0 ? " sunday" : index % 7 === 6 ? " saturday" : "";
+              const cellClass = "day-cell" + numberClass + (key.slice(0, 7) !== month.slice(0, 7) ? " outside" : "");
+              return <button key={key} tabIndex={preview ? -1 : undefined} aria-label={key} aria-description={entries.length ? entries.length + "개 기록" : undefined} aria-current={key === today ? "date" : undefined} aria-pressed={key === day} className={cellClass} onClick={event => {
+                  if (rangeStart || event.shiftKey) {
+                    const [date, end] = [rangeStart || day, key].sort();
+                    setRangeStart(""); setDay(date); open({ type: "task", date, end });
+                  } else {
+                    setDay(key);
+                    if (view === "calendar") open({ type: "day" });
+                  }
+                }}>
+                <span className="day-number">{Number(key.slice(8))}</span>
+                <span className="cell-entries" aria-hidden="true">{entries.slice(0, 4).map(item =>
+                  <span className={"cell-entry" + (item.done?.includes(key) ? " cell-entry-done" : "")}
+                    key={item.key} style={{ "--entry-color": category(item.category)?.color || (theme === "rose" ? "#bf6787" : "#398173") }} title={item.title || "일기"}>{item.title || "일기"}</span>
+                )}{entries.length > 4 && <span className="cell-more">+{entries.length - 4}</span>}{entries.length > 2 && <span className="cell-more-mobile">+{entries.length - 2}</span>}</span>
+              </button>;
+            })}
+          </div>;
   }
   return <div className={"shell " + theme + (view === "calendar" ? " calendar-view" : "")}>
     <aside className="sidebar"><Brand /><nav aria-label="메뉴">{nav.map(([id, label, Icon]) =>
@@ -209,46 +259,28 @@ function Planner({ rows, change, cloud, logout, sharing, push }) {
             <button onClick={() => setDay(today)}>오늘</button><button aria-label="이전 달" onClick={() => moveMonth(-1)}><ChevronLeft size={19}/></button><button aria-label="다음 달" onClick={() => moveMonth(1)}><ChevronRight size={19}/></button>
           </div></div>
           {view === "calendar" && <div className="range"><button aria-pressed={!!rangeStart} onClick={() => setRangeStart(rangeStart ? "" : day)}>{rangeStart ? "기간 선택 취소" : "선택한 날짜부터 기간 지정"}</button>{rangeStart && <span>달력에서 종료일을 선택하세요.</span>}</div>}
-          <div className="grid month-swipe" style={{ "--weeks": monthGrid(day).length / 7 }}
-            onTouchStart={event => { const point = event.touches[0]; touchStart.current = event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : null; }}
-            onTouchCancel={() => { touchStart.current = null; }}
-            onTouchEnd={event => {
-              const start = touchStart.current;
-              touchStart.current = null;
-              const point = event.changedTouches[0];
-              if (!start || !point) return;
-              const dx = point.clientX - start.x, dy = point.clientY - start.y;
-              if (Math.abs(dx) > 48 && Math.abs(dx) > 1.4 * Math.abs(dy)) moveMonth(dx < 0 ? 1 : -1);
-            }}>
-            {weekday.map(name => <span className="weekday" key={name}>{name}</span>)}
-            {monthGrid(day).map((key, index) => {
-              const entries = view === "journal" ? rows.filter(row => row.key === "journal:" + key) : visible.filter(task => occurs(task, key));
-              const numberClass = index % 7 === 0 ? " sunday" : index % 7 === 6 ? " saturday" : "";
-              const cellClass = "day-cell" + numberClass + (key.slice(0, 7) !== day.slice(0, 7) ? " outside" : "");
-              return <button key={key} style={{ "--slide-from": slide * 19 + "px" }} aria-label={key} aria-description={entries.length ? entries.length + "개 기록" : undefined} aria-current={key === today ? "date" : undefined} aria-pressed={key === day} className={cellClass} onClick={event => {
-                  if (rangeStart || event.shiftKey) {
-                    const [date, end] = [rangeStart || day, key].sort();
-                    setRangeStart(""); setDay(date); open({ type: "task", date, end });
-                  } else {
-                    setDay(key);
-                    if (view === "calendar") open({ type: "day" });
-                  }
-                }}>
-                <span className="day-number">{Number(key.slice(8))}</span>
-                <span className="cell-entries" aria-hidden="true">{entries.slice(0, 4).map(item =>
-                  <span className={"cell-entry" + (item.done?.includes(key) ? " cell-entry-done" : "")}
-                    key={item.key} style={{ "--entry-color": category(item.category)?.color || (theme === "rose" ? "#bf6787" : "#398173") }} title={item.title || "일기"}>{item.title || "일기"}</span>
-                )}{entries.length > 4 && <span className="cell-more">+{entries.length - 4}</span>}{entries.length > 2 && <span className="cell-more-mobile">+{entries.length - 2}</span>}</span>
-              </button>;
-            })}
-          </div>
+          <MonthSwipe adjacent={direction => renderMonth(adjacentMonth(direction), true)} onMonth={moveMonth}>{renderMonth(day)}</MonthSwipe>
         </section>}
         {view === "calendar" && <section className="panel agenda"><div className="panelhead"><div><h2>{formatDay(day)}</h2><p>{agenda.length}개 일정 · {completed}개 완료</p></div><select aria-label="정렬" value={sort} onChange={event => setSort(event.target.value)}><option value="time">시간순</option><option value="category">카테고리순</option></select></div>{list(agenda, true)}</section>}
         {view === "tasks" && <section className="panel agenda all"><div className="panelhead"><h2>등록된 일정</h2><button aria-pressed={someday} onClick={() => setSomeday(!someday)}>{someday ? "모든 일정 보기" : "언젠가 할 일만 보기"}</button></div>{list(visible.filter(task => !someday || !task.date).sort((a, b) => a.date.localeCompare(b.date)), false)}</section>}
         {view === "journal" && <section className="panel agenda"><div className="panelhead"><h2>{formatDay(day)}</h2></div>{journal ? <div className="journal"><p>{journal.text}</p>{journal.photo && <img src={journal.photo} alt="일기 사진"/>}<button onClick={() => open({ type: "journal" })}>일기 수정</button></div> : <div className="empty"><BookOpen size={27}/><p>아직 작성한 일기가 없어요.</p><button onClick={() => open({ type: "journal" })}>일기 쓰기</button></div>}</section>}
       </div>
     </main>
-    {dialog?.type === "day" && <DaySheet day={day} agenda={list(agenda, true, true)} categories={categories} initialCategory={filter} busy={busy} error={error}
+    {placement && <PlacementMenu placement={placement} busy={busy} onCancel={() => setPlacement(null)} onConfirm={async mode => {
+      setBusy(true);
+      try {
+        await place({ key: placement.task.key, newKey: crypto.randomUUID(), from: placement.from, to: placement.to, mode });
+        setDay(placement.to); setPlacement(null);
+      } catch { setError("일정을 변경하지 못했어요. 다시 시도해 주세요."); setPlacement(null); }
+      finally { setBusy(false); }
+    }}/>}
+    {dialog?.type === "day" && <DaySheet day={day} items={agenda} renderAgenda={(items, drag) => list(items, true, true, drag)}
+      onReorder={async keys => {
+        try { await reorderDay({ date: day, keys }); return true; }
+        catch { setError("순서를 저장하지 못했어요."); return false; }
+      }}
+      onDrop={(task, to, x, y) => { setDialog(null); if (to !== day) setPlacement({ task, from: day, to, x, y }); }}
+      categories={categories} initialCategory={filter} busy={busy} error={error}
       close={() => setDialog(null)} details={() => open({ type: "task", date: day, fromDay: true })}
       onAdd={(title, category, time) => save({ key: crypto.randomUUID(), kind: "task", patch: { title, date: day, category, time, remind: time ? "0" : "", repeat: "none" } })}/>}
     {dialog && dialog.type !== "day" && <Editor key={dialog.type} dialog={dialog}
@@ -259,11 +291,26 @@ function Planner({ rows, change, cloud, logout, sharing, push }) {
   </div>;
 }
 
-function DaySheet({ day, agenda, categories, initialCategory, busy, error, close, details, onAdd }) {
+function PlacementMenu({ placement, busy, onCancel, onConfirm }) {
+  const ref = useRef(null);
+  useEffect(() => { ref.current.showModal(); }, []);
+  const width = 174, height = 106;
+  const left = Math.min(window.innerWidth - width - 10, Math.max(10, placement.x - width / 2));
+  const top = placement.y > height + 14 ? placement.y - height - 8 : placement.y + 10;
+  return <dialog ref={ref} className="placement-menu" style={{ left, top }} aria-label={formatDay(placement.to) + " 일정 배치"}
+    onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}
+    onClick={event => { if (event.target === ref.current && !busy) onCancel(); }}>
+    <button type="button" disabled={busy} onClick={() => onConfirm("move")}>이동</button>
+    <button type="button" disabled={busy} onClick={() => onConfirm("copy")}>복사</button>
+  </dialog>;
+}
+
+function DaySheet({ day, items, renderAgenda, onReorder, onDrop, categories, initialCategory, busy, error, close, details, onAdd }) {
   const ref = useRef(null);
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState(initialCategory);
   const time = extractTime(title);
+  const gesture = useTaskDrag(ref, items, onReorder, onDrop);
   useEffect(() => {
     const sheet = ref.current;
     sheet.showModal();
@@ -280,12 +327,15 @@ function DaySheet({ day, agenda, categories, initialCategory, busy, error, close
       viewport?.removeEventListener("scroll", adjust);
     };
   }, []);
-  return <dialog ref={ref} className="day-sheet" aria-labelledby="day-sheet-title"
+  return <dialog ref={ref} className={"day-sheet" + (gesture.drag?.outside ? " carrying-outside" : "")} aria-labelledby="day-sheet-title"
+    onPointerMove={gesture.move} onPointerUp={gesture.finish} onPointerCancel={event => gesture.finish(event, true)}
+    onClickCapture={gesture.click} onClick={event => { if (event.target === ref.current && !gesture.drag && !busy) close(); }}
     onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
     <header className="panelhead"><h2 id="day-sheet-title">{formatDay(day)}</h2>
       <button type="button" aria-label="날짜 닫기" disabled={busy} onClick={close}><X size={20}/></button>
     </header>
-    <div className="day-items">{agenda}</div>
+    <div className="day-items">{renderAgenda(gesture.tasks, gesture)}</div>
+    {gesture.drag && <div className="drag-card" aria-hidden="true" style={{ left: gesture.drag.x, top: gesture.drag.y }}>{gesture.drag.task.title}</div>}
     <form className="quick-add" onSubmit={async event => {
       event.preventDefault();
       if (title.trim() && await onAdd(title.trim(), category, time)) setTitle("");

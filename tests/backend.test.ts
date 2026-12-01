@@ -83,3 +83,23 @@ test("daily summary counts only the selected day's remaining personal items", as
   expect(result.title).toBeUndefined();
   expect(result.devices).toHaveLength(1);
 });
+
+test("reorder and placement are account scoped and moving a recurring instance leaves the series", async () => {
+  const server = convexTest(schema, modules);
+  const owner = server.withIdentity({ subject: "alice|pc" });
+  const outsider = server.withIdentity({ subject: "bob|pc" });
+  const from = "2026-12-02", to = "2026-12-05";
+  await owner.mutation(anyApi.records.change, { key: "series", kind: "task", patch: { title: "Study", date: from, repeat: "daily", time: "20:00", remind: "0" } });
+  await owner.mutation(anyApi.records.change, { key: "series", kind: "task", patch: {}, toggle: "done", date: from });
+  await owner.mutation(anyApi.records.reorderDay, { date: from, keys: ["series"] });
+  expect(await outsider.query(anyApi.records.list, {})).toEqual([]);
+  const input = { key: "series", from, to, newKey: "f3c14df3-3998-4498-99e6-cc5adbbc1ade" };
+  await expect(outsider.mutation(anyApi.records.place, { ...input, mode: "move" })).rejects.toThrow("찾을 수 없어요");
+  await owner.mutation(anyApi.records.place, { ...input, mode: "copy" });
+  await owner.mutation(anyApi.records.place, { ...input, newKey: "f3c14df3-3998-4498-99e6-cc5adbbc1adf", mode: "move" });
+  const records = await owner.query(anyApi.records.list, {});
+  expect(records.find(row => row.key === "series")).toMatchObject({ repeat: "daily", skip: [from] });
+  expect(records.find(row => row.key === input.newKey)).toMatchObject({ date: to, repeat: "none", done: [] });
+  expect(records.find(row => row.key.endsWith("1adf"))).toMatchObject({ date: to, time: "20:00", remind: "0", done: [to] });
+  expect(records.find(row => row.kind === "dayOrder").keys).toEqual(["series"]);
+});

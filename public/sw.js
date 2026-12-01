@@ -1,4 +1,4 @@
-const CACHE = "harugyeol-shell-v5";
+const CACHE = "harugyeol-shell-v6";
 self.addEventListener("install", event => event.waitUntil((async () => {
   const cache = await caches.open(CACHE);
   const response = await fetch("/", { cache: "reload" });

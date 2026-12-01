@@ -5,6 +5,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { validatePatch, validateRecord } from "./recordInput";
 import { validDay } from "./reminderTime";
 import { syncReminder } from "./push";
+import { placeTask } from "./taskPlacement";
 
 async function scope(ctx: QueryCtx, calendar?: Id<"calendars">) {
   const user = await getAuthUserId(ctx);
@@ -56,5 +57,39 @@ export const change = mutation({
       id = row._id;
     } else id = await ctx.db.insert("records", { owner, key, kind, data });
     if (kind === "task" && !calendar) await syncReminder(ctx, id);
+  },
+});
+export const reorderDay = mutation({
+  args: { calendar: v.optional(v.id("calendars")), date: v.string(), keys: v.array(v.string()) },
+  handler: async (ctx, { calendar, date, keys }) => {
+    const owner = await scope(ctx, calendar);
+    if (!validDay(date) || keys.length > 1000 || new Set(keys).size !== keys.length || keys.some(key => !key || key.length > 100))
+      throw new Error("순서를 확인해 주세요.");
+    const key = "day-order:" + date;
+    const row = await ctx.db.query("records").withIndex("by_owner_key", q => q.eq("owner", owner).eq("key", key)).unique();
+    if (row && row.kind !== "dayOrder") throw new Error("저장된 순서를 확인해 주세요.");
+    if (row) await ctx.db.patch(row._id, { data: { keys } });
+    else await ctx.db.insert("records", { owner, key, kind: "dayOrder", data: { keys } });
+  },
+});
+
+export const place = mutation({
+  args: { calendar: v.optional(v.id("calendars")), key: v.string(), newKey: v.string(), from: v.string(), to: v.string(), mode: v.union(v.literal("move"), v.literal("copy")) },
+  handler: async (ctx, { calendar, key, newKey, from, to, mode }) => {
+    const owner = await scope(ctx, calendar);
+    if (!validDay(from) || !validDay(to) || key.length > 100 || !/^[a-f0-9-]{36}$/.test(newKey)) throw new Error("일정이나 날짜를 확인해 주세요.");
+    const find = (value: string) => ctx.db.query("records").withIndex("by_owner_key", q => q.eq("owner", owner).eq("key", value)).unique();
+    const row = await find(key);
+    if (!row || row.kind !== "task") throw new Error("일정을 찾을 수 없어요.");
+    const { placed, replace, source } = placeTask(row.data, from, to, mode);
+    if (source || replace) {
+      await ctx.db.patch(row._id, { data: source ?? placed });
+      if (!calendar) await syncReminder(ctx, row._id);
+    }
+    if (!replace) {
+      if (await find(newKey)) throw new Error("새 일정 번호가 중복되었습니다.");
+      const id = await ctx.db.insert("records", { owner, key: newKey, kind: "task", data: placed });
+      if (!calendar) await syncReminder(ctx, id);
+    }
   },
 });

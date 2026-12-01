@@ -17,6 +17,7 @@ import type * as pushValidation from "../pushValidation.js";
 import type * as recordInput from "../recordInput.js";
 import type * as records from "../records.js";
 import type * as reminderTime from "../reminderTime.js";
+import type * as taskPlacement from "../taskPlacement.js";
 import type * as users from "../users.js";
 
 import type {
@@ -35,6 +36,7 @@ declare const fullApi: ApiFromModules<{
   recordInput: typeof recordInput;
   records: typeof records;
   reminderTime: typeof reminderTime;
+  taskPlacement: typeof taskPlacement;
   users: typeof users;
 }>;
 
