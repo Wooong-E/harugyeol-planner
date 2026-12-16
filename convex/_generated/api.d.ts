@@ -9,6 +9,7 @@
  */
 
 import type * as auth from "../auth.js";
+import type * as bookmarks from "../bookmarks.js";
 import type * as calendars from "../calendars.js";
 import type * as crons from "../crons.js";
 import type * as push from "../push.js";
@@ -28,6 +29,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
+  bookmarks: typeof bookmarks;
   calendars: typeof calendars;
   crons: typeof crons;
   push: typeof push;
