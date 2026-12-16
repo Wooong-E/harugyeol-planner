@@ -105,12 +105,10 @@ export const fire = internalMutation({
 export const delivery = internalQuery({
   args: { owner: v.id("users"), only: v.optional(v.id("pushDevices")), record: v.optional(v.id("records")), date: v.optional(v.string()), at: v.optional(v.number()), summary: v.optional(v.boolean()) },
   handler: async (ctx, { owner, only, record, date, at, summary }) => {
-    let title: string | undefined;
     if (record && at !== undefined) {
       const row = await ctx.db.get(record);
       const expected = row?.owner === owner && row.kind === "task" ? nextReminder(row.data, at - 1) : null;
       if (!expected || expected.at !== at || expected.date !== date || !row) return { devices: [] };
-      title = typeof row.data.title === "string" ? row.data.title.slice(0, 160) : undefined;
     }
     if (only) {
       const row = await ctx.db.get(only);
@@ -122,7 +120,7 @@ export const delivery = internalQuery({
       const tasks = await ctx.db.query("records").withIndex("by_owner_kind", q => q.eq("owner", owner).eq("kind", "task")).collect();
       return { devices, count: tasks.filter(({ data }) => occursOn(data, date) && !data.done?.includes(date)).length };
     }
-    return { devices, title };
+    return { devices };
   },
 });
 

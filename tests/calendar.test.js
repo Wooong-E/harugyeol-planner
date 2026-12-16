@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addDays, monthGrid, occurs, extractTime } from "../src/calendar.js";
+import { addDays, monthGrid, occurs, extractTime, titleMatcher } from "../src/calendar.js";
+test("Korean time phrases preserve AM/PM", () => {
+  assert.equal(extractTime("오후 3:30 미팅"), "15:30");
+  assert.equal(extractTime("오전12:15"), "00:15");
+  assert.equal(extractTime("오후 두시"), "");
+  assert.equal(extractTime("오후 3시 반"), "15:30");
+  assert.equal(extractTime("오후 3시 반에 회의"), "15:30");
+  assert.equal(extractTime("오후 3시 반려견 산책"), "15:00");
+  assert.equal(extractTime("오후 3시 반납"), "15:00");
+  assert.equal(extractTime("오후 13:30"), "");
+});
+test("title filter supports initials, spaces and case", () => {
+  assert.ok(titleMatcher("ㅌ ㅎㅇ")("팀 회의"));
+  assert.ok(titleMatcher("팀회의")("팀 회의"));
+  assert.ok(titleMatcher("abc")("ABC 준비"));
+  assert.ok(!titleMatcher("ㅌㅎㅇ")("팀 회식"));
+});
 test("calendar grid spans month and year boundaries", () => {
   assert.equal(addDays("2024-02-28", 1), "2024-02-29");
   assert.equal(addDays("2026-12-31", 1), "2027-01-01");

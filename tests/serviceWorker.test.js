@@ -3,7 +3,21 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-test("service worker displays task titles and daily counts and uses only same-origin date links", async () => {
+test("navigation with query never replaces clean shell; cache failure still returns network response", async () => {
+  let handler, response, writes = 0;
+  const network = {ok:true,headers:{get:()=> "text/html"},clone:()=>({})};
+  runInNewContext(readFileSync(new URL("../public/sw.js",import.meta.url),"utf8"),{
+    URL, self:{location:{origin:"https://planner.example"},addEventListener:(k,v)=>{if(k==="fetch")handler=v}},
+    caches:{open:async()=>({put:async()=>{writes++;throw Error("quota")}})}, fetch:async()=>network
+  });
+  for(const path of ["/?code=example","/"]){
+    handler({request:{method:"GET",mode:"navigate",url:"https://planner.example"+path},respondWith:p=>{response=p}});
+    assert.equal(await response,network);
+    assert.equal(writes,path==="/"?1:0);
+  }
+});
+
+test("service worker hides task titles and displays daily counts with same-origin dates", async () => {
   const handlers = new Map();
   const shown = [];
   const locations = [];
@@ -27,7 +41,7 @@ test("service worker displays task titles and daily counts and uses only same-or
   handlers.get("push")({ data: { json: () => ({ tag: "test", date: "2026-12-20", title: "Private memo" }) }, waitUntil });
   await pending;
   assert.equal(shown[0].title, "하루결");
-  assert.equal(shown[0].body, "Private memo");
+  assert.equal(shown[0].body, "예정된 할 일을 확인하세요.");
   handlers.get("push")({ data: { json: () => ({ count: 3 }) }, waitUntil });
   await pending;
   assert.equal(shown[1].body, "할 일 3건이 남아 있습니다.");

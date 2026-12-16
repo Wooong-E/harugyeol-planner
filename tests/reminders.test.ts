@@ -1,4 +1,22 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { requestPushPermission } from "../src/pushClient.js";
+
+test("permission timeout releases the UI, retry and denial have distinct outcomes", async () => {
+  vi.useFakeTimers();
+  try {
+    const requestPermission = vi.fn()
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce("denied")
+      .mockResolvedValueOnce("granted");
+    vi.stubGlobal("Notification", {permission:"default", requestPermission});
+    const first = expect(requestPushPermission()).rejects.toThrow("응답이 없어요");
+    await vi.advanceTimersByTimeAsync(30001);
+    await first;
+    await expect(requestPushPermission()).rejects.toThrow("사이트 설정");
+    await expect(requestPushPermission()).resolves.toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.unstubAllGlobals(); vi.useRealTimers(); }
+});
 import { nextReminder, validDay } from "../convex/reminderTime";
 import { validPushEndpoint, validPushKeys } from "../convex/pushValidation";
 

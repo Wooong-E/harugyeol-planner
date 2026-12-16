@@ -30,6 +30,7 @@ h2 { font-size:1.12rem; }
 .primary { display:inline-flex; align-items:center; justify-content:center; gap:7px; background:var(--accent,#186756); color:#fff; padding:.65rem .95rem; font-weight:650; }
 .primary:hover { background:var(--nav,#153c37); }
 .filters { margin:26px 0 18px; flex-wrap:wrap; }
+.filter-reset { display:inline-flex; align-items:center; gap:4px; font-size:.875rem; min-height:44px; }
 .search { display:flex; align-items:center; gap:8px; background:var(--paper); border:1px solid var(--line); padding:0 10px; border-radius:10px; }
 .search input { border:0; background:transparent; width:145px; padding:8px 0; color:inherit; }
 .chips { flex-wrap:wrap; }
@@ -296,3 +297,9 @@ dialog .inline { display:flex; gap:7px; align-items:center; }
 @media(hover:none) { .taskname:hover,.check:hover { background:transparent; } }
 @media(min-width:581px) { .day-sheet .task-row { margin:8px 14px; } }
 @media(prefers-reduced-motion:reduce) { .day-sheet .task,.task-action { transition:none; } }
+.sharing-panel { max-height: min(64dvh, 460px); overflow-y:auto; overscroll-behavior:contain; }
+.sharing-panel p { margin:0; line-height:1.55; font-size:.9rem; }
+:is(button,a,input,select,textarea):focus-visible { outline: 2px solid var(--accent, #176756); outline-offset: 2px; }
+@media (prefers-reduced-motion:reduce) {
+  .shell *, .shell *::before, .shell *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

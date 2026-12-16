@@ -309,6 +309,11 @@ test("touch swipe reveals pin and delete without opening the editor", async ({ p
   await today.tap();
   await expect(sheet.locator(".taskname strong")).toHaveText(["맨 위로 보낼 항목", "첫 번째"]);
   await swipe("첫 번째", -75);
+  page.once("dialog", prompt => prompt.dismiss());
+  await tapAction("첫 번째 삭제");
+  await expect(sheet.locator(".taskname strong")).toHaveText(["맨 위로 보낼 항목", "첫 번째"]);
+  await swipe("첫 번째", -75);
+  page.once("dialog", prompt => prompt.accept());
   await tapAction("첫 번째 삭제");
   await expect(sheet.locator(".taskname strong")).toHaveText(["맨 위로 보낼 항목"]);
   await page.reload();

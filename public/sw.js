@@ -1,11 +1,11 @@
-const CACHE = "harugyeol-shell-v11";
+const CACHE = "harugyeol-shell-v15";
 self.addEventListener("install", event => event.waitUntil((async () => {
   const cache = await caches.open(CACHE);
   const response = await fetch("/", { cache: "reload" });
   if (!response.ok) throw new Error("App shell unavailable");
   const html = await response.clone().text();
   const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(match => match[1]);
-  await cache.addAll([...assets, "/manifest.webmanifest?v=2", "/favicon.ico?v=2", "/apple-touch-icon.png?v=2", "/icon-192.png?v=2", "/icon-512.png?v=2"]);
+  await cache.addAll([...assets, "/manifest.webmanifest?v=4", "/favicon.ico?v=4", "/apple-touch-icon.png?v=4", "/icon-192.png?v=4", "/icon-512.png?v=4"]);
   await cache.put("/", response);
   await self.skipWaiting();
 })()));
@@ -22,7 +22,12 @@ self.addEventListener("fetch", event => {
     const cache = await caches.open(CACHE);
     try {
       const result = await fetch(request);
-      if (result.ok) await cache.put(request.mode === "navigate" ? "/" : request, result.clone());
+      // Only cache the clean app shell. Never persist sign-in redirects or query strings.
+      const url = new URL(request.url);
+      if (result.ok && !result.redirected && !url.search &&
+          (request.mode !== "navigate" || (url.pathname === "/" && result.headers.get("content-type")?.includes("text/html")))) {
+        await cache.put(request.mode === "navigate" ? "/" : request, result.clone()).catch(() => {});
+      }
       return result;
     } catch {
       return await cache.match(request.mode === "navigate" ? "/" : request) || Response.error();
@@ -37,8 +42,8 @@ self.addEventListener("push", event => {
   event.waitUntil(self.registration.showNotification("하루결", {
     body: message?.test === true ? "이 기기의 테스트 알림이에요."
       : Number.isSafeInteger(message?.count) && message.count >= 0 ? "할 일 " + message.count + "건이 남아 있습니다."
-      : typeof message?.title === "string" && message.title.trim() ? message.title.slice(0, 160) : "예정된 할 일을 확인하세요.",
-    icon: "/icon-192.png?v=2",
+      : "예정된 할 일을 확인하세요.",
+    icon: "/icon-192.png?v=4",
     tag,
     data: { date },
   }));

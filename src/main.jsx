@@ -8,7 +8,7 @@ import { useSignInWithUsernamePassword, useSignUpWithUsernamePassword } from "@c
 import { useOauth, useSignInWithGoogle } from "@convex-dev/auth/methods/google/react";
 import { DEFAULT_MIN_PASSWORD_LENGTH } from "@convex-dev/auth/methods/username-password";
 import { CalendarDays, CircleCheck, BookOpen, Plus, ChevronLeft, ChevronRight, Search, Settings2, Cloud, Tag, X, SlidersHorizontal, Clock, Send, NotebookPen, CalendarRange, Pin, Trash2 } from "lucide-react";
-import { addDays, dateKey, monthGrid, occurs, parseDate, extractTime } from "./calendar.js";
+import { addDays, dateKey, monthGrid, occurs, parseDate, extractTime, titleMatcher } from "./calendar.js";
 import { pushPublicKey, supportsPush, currentSubscription, enableSubscription, disableSubscription } from "./pushClient.js";
 import { nextReminder } from "../convex/reminderTime.ts";
 import { placeTask } from "../convex/taskPlacement.ts";
@@ -24,18 +24,35 @@ const defaults = [
 const weekday = ["일", "월", "화", "수", "목", "금", "토"];
 const repeats = { none: "반복 없음", daily: "매일", weekly: "매주", monthly: "매월", yearly: "매년" };
 const localKey = "harugyeol-v1";
-const load = () => { try { return JSON.parse(localStorage.getItem(localKey) || "[]"); } catch { return []; } };
+function load() {
+  try {
+    const rows = JSON.parse(localStorage.getItem(localKey) ?? "[]");
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.key !== "string" ||
+      !["task","category","settings","journal","dayOrder"].includes(row.kind) ||
+      (row.kind === "task" && (typeof row.title !== "string" ||
+        [row.done,row.skip].some(value => value != null && !Array.isArray(value)))) ||
+      (row.kind === "dayOrder" && !Array.isArray(row.keys)))) return null;
+    return rows;
+  } catch { return null; }
+}
 
 function Local() {
   const [rows, setRows] = useState(load);
   useEffect(() => {
-    const sync = (event) => { if (event.key === localKey) setRows(load()); };
+    const sync = (event) => { if (event.key === localKey || event.key === null) setRows(load()); };
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
   }, []);
+  if (rows === null) return <main className="login"><section>
+    <h1>기록을 읽지 못했어요</h1>
+    <p role="alert">기존 기록을 보호하기 위해 저장을 멈췄어요. 브라우저 데이터를 삭제하지 말고 저장소 접근 설정을 확인해 주세요.</p>
+    <button className="primary" onClick={() => setRows(load())}>다시 읽기</button>
+  </section></main>;
   async function change({ key, kind, patch, remove, toggle, date }) {
     const current = load();
+    if (!current) throw new Error("저장된 기록을 읽지 못했어요.");
     const old = current.find(row => row.key === key);
+    if ((!old && toggle) || (old && old.kind !== kind)) throw new Error("다른 탭에서 변경된 항목이에요.");
     const data = { ...old, ...patch, key, kind };
     if (toggle) {
       const dates = old?.[toggle] || [];
@@ -51,6 +68,7 @@ function Local() {
   }
   async function place({ key, newKey, from, to, mode }) {
     const current = load();
+    if (!current) throw new Error("저장된 기록을 읽지 못했어요.");
     const task = current.find(row => row.kind === "task" && row.key === key);
     if (!task) throw new Error("일정을 찾을 수 없어요.");
     const { placed, replace, source } = placeTask(task, from, to, mode);
@@ -139,7 +157,7 @@ function CloudPlanner() {
 }
 
 function Brand() {
-  return <div className="brand"><span><CalendarDays size={21}/></span><div><strong>하루결</strong><small>개인 플래너</small></div></div>;
+  return <div className="brand"><span><CalendarDays size={21}/></span><div><strong>하루결</strong><small>일정과 기록</small></div></div>;
 }
 const formatDay = key => new Intl.DateTimeFormat("ko", { month: "long", day: "numeric", weekday: "long" }).format(parseDate(key));
 
@@ -154,8 +172,16 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
   const [placement, setPlacement] = useState(null);
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
+  const searchInput = useRef(null);
   const [someday, setSomeday] = useState(false);
   const [rangeStart, setRangeStart] = useState("");
+  const [reminderKeys] = useState(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem("harugyeol-reminders") ?? "[]");
+      if (Array.isArray(saved)) return new Set(saved.filter(key => typeof key === "string"));
+    } catch { /* Session storage may be unavailable. */ }
+    return new Set();
+  });
   const [showFilters, setShowFilters] = useState(false);
 
   const [dialog, setDialog] = useState(null);
@@ -168,13 +194,15 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
       const now = Date.now();
       const minute = Math.floor(now / 60_000) * 60_000;
       const date = new Date(now + 9 * 3_600_000).toISOString().slice(0, 10);
-      const seen = new Set(JSON.parse(sessionStorage.getItem("harugyeol-reminders") || "[]"));
+      const seen = reminderKeys;
       const fresh = tasks.filter(task => {
         return nextReminder(task, minute - 1)?.at === minute && !seen.has(task.key + ":" + date + ":" + minute);
       });
       if (!fresh.length) return;
       fresh.forEach(task => seen.add(task.key + ":" + date + ":" + minute));
-      sessionStorage.setItem("harugyeol-reminders", JSON.stringify([...seen].filter(key => key.includes(":" + date + ":"))));
+      for (const key of seen) if (!key.includes(":" + date + ":")) seen.delete(key);
+      try { sessionStorage.setItem("harugyeol-reminders", JSON.stringify([...seen])); }
+      catch { /* The in-memory set still prevents duplicates in this tab. */ }
       setReminders(items => [...items, ...fresh.map(task => task.title)]);
     }
     checkReminders();
@@ -188,7 +216,8 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
   const category = key => categories.find(item => item.key === key);
   const nav = [["calendar", "캘린더", CalendarDays], ["tasks", "할 일", CircleCheck]];
   if (!sharing?.active) nav.push(["journal", "일기", BookOpen]);
-  const visible = tasks.filter(task => (!filter || task.category === filter) && task.title.toLowerCase().includes(search.trim().toLowerCase()));
+  const matches = titleMatcher(search);
+  const visible = tasks.filter(task => (!filter || task.category === filter) && matches(task.title));
   function forDay(date, source = visible) {
     const ordered = rows.find(row => row.key === "day-order:" + date)?.keys ?? [];
     const rank = new Map(ordered.map((key, index) => [key, index]));
@@ -217,6 +246,7 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
         if (direction > 0) return gesture.pin(task);
         gesture.closeSwipe();
         const repeated = (task.repeat && task.repeat !== "none") || (task.end && task.end !== task.date);
+        if (!window.confirm(repeated ? "이 날짜에서만 일정을 제외할까요?" : "이 일정을 삭제할까요?")) return;
         return save({ key: task.key, kind: "task", patch: {}, ...(repeated ? { toggle: "skip", date } : { remove: true }) });
       }
       const body = <div className="task">
@@ -254,7 +284,7 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
         })}
         {body}
       </div>;
-    })}</div> : <div className="empty"><CircleCheck size={27}/><p>표시할 일정이 없어요.</p></div>;
+    })}</div> : <div className="empty"><CircleCheck size={27}/><p>{filter || search.trim() ? "조건에 맞는 일정이 없어요. 검색어와 카테고리를 확인해 주세요." : "표시할 일정이 없어요."}</p></div>;
   }
   function renderMonth(month, preview = false) {
     return <div className={preview ? "grid month-preview-grid" : "grid month-swipe"} style={{ "--weeks": monthGrid(month).length / 7 }}>
@@ -290,7 +320,14 @@ function Planner({ rows, change, reorderDay, place, cloud, logout, sharing, push
       {view !== "calendar" && sharing && <SharedCalendars sharing={sharing}/>}
       {reminders.length > 0 && <section className="reminder" role="status"><span>일정 알림 · {reminders.join(", ")}</span><button onClick={() => setReminders([])}>닫기</button></section>}
       {error && !dialog && <p role="alert" className="error">{error}</p>}
-      {view !== "journal" && <section className={"filters" + (showFilters ? " filters-open" : "")} id="schedule-filters" aria-label="일정 필터"><label className="search"><Search size={17}/><input aria-label="일정 검색" placeholder="일정 검색" value={search} onChange={event => setSearch(event.target.value)}/></label><div className="chips">
+      {view !== "journal" && <section className={"filters" + (showFilters ? " filters-open" : "")} id="schedule-filters" aria-label="일정 필터">
+        <label className="search"><Search size={17}/><input ref={searchInput} aria-label="일정 검색" placeholder="일정 검색" value={search} onChange={event => setSearch(event.target.value)}/></label>
+        {(search || filter) && <button type="button" className="filter-reset" aria-label="검색어와 카테고리 초기화" onClick={() => {
+          setSearch("");
+          setFilter("");
+          searchInput.current?.focus();
+        }}><X size={16} aria-hidden="true"/>초기화</button>}
+        <div className="chips">
         <button aria-pressed={!filter} onClick={() => setFilter("")}>전체</button>
         {categories.map(item => <button key={item.key} aria-pressed={filter === item.key} onClick={() => setFilter(item.key)}><i style={{ background: item.color }}/>{item.name}</button>)}
         <button aria-label="카테고리 추가" onClick={() => open({ type: "category" })}><Plus size={15}/></button>
@@ -455,10 +492,10 @@ function PushSettings({ push }) {
   const supported = supportsPush();
   useEffect(() => { currentSubscription().then(value => setEnabled(!!value)).catch(() => {}); }, []);
   async function change(action) {
-    setPending(true); setMessage("");
+    setPending(true); setMessage(action === "enable" ? "사이트 알림을 허용하면 기기를 등록합니다." : "처리 중…");
     try {
-      if (action === "enable") { await enableSubscription(push.registerPush); setEnabled(true); }
-      if (action === "disable") { await disableSubscription(push.unregisterPush); setEnabled(false); }
+      if (action === "enable") { await enableSubscription(push.registerPush); setEnabled(true); setMessage("알림을 켰어요. 테스트 알림으로 수신을 확인하세요."); }
+      if (action === "disable") { await disableSubscription(push.unregisterPush); setEnabled(false); setMessage("알림을 껐어요."); }
       if (action === "test") {
         const current = await currentSubscription();
         if (!current) throw new Error("이 기기의 알림을 먼저 켜 주세요.");
@@ -472,7 +509,7 @@ function PushSettings({ push }) {
   return <section className="push-settings" aria-label="기기 푸시 알림">
     <strong>이 기기에서 알림 받기</strong>
     {!supported ? <p>iPhone·iPad에서는 홈 화면에 앱을 추가한 뒤 아이콘으로 열어 주세요.</p> : <>
-      <p>개인 일정은 1시간 전과 5분 전에 제목을 담아 보내요. 오전 8시와 오후 9시에는 남은 할 일 수를 알려줘요.</p>
+      <p>잠금 화면에는 일정 제목을 표시하지 않아요. 오전 8시와 오후 9시에는 남은 할 일 수를 알려줘요.</p>
       <div className="quick-tools">
         <button type="button" disabled={pending} onClick={() => change(enabled ? "disable" : "enable")}>{enabled ? "알림 끄기" : "알림 켜기"}</button>
         {enabled && <button type="button" disabled={pending} onClick={() => change("test")}>테스트 알림 보내기</button>}
@@ -503,6 +540,7 @@ function SharedCalendars({ sharing }) {
     </select>
     <button aria-label="공유 관리" title="공유 관리" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><Settings2 size={16}/></button>
     {expanded && <div className="sharing-panel">
+      <p>초대 코드를 받은 사람은 일정을 보고 수정·삭제할 수 있어요. 초대를 닫아도 기존 참여자는 남습니다.</p>
       <form onSubmit={event => submit(event, name => create({ name, invite: crypto.randomUUID() }))}>
         <input required maxLength={50} name="value" aria-label="공유 캘린더 이름" placeholder="캘린더 이름"/>
         <button disabled={busy}>만들기</button>
@@ -512,7 +550,10 @@ function SharedCalendars({ sharing }) {
         <button disabled={busy}>참여</button>
       </form>
       {invite && <div><label>이 캘린더 초대 코드<input value={invite} readOnly onFocus={event => event.target.select()}/></label>
-        <button onClick={async () => { try { await closeInvites({ calendar: active }); } catch { setError("초대를 종료할 수 없어요."); } }}>새 초대 닫기</button></div>}
+        <button onClick={async () => {
+          if (!window.confirm("이 초대 코드를 종료할까요? 기존 참여자의 접근은 유지됩니다.")) return;
+          try { await closeInvites({ calendar: active }); } catch { setError("초대를 종료할 수 없어요."); }
+        }}>새 초대 닫기</button></div>}
       {error && <p role="alert">{error}</p>}
     </div>}
   </section>;
@@ -578,7 +619,7 @@ function Editor({ dialog, setDialog, categories, day, journal, theme, logout, sh
       <label>메모<textarea name="note" maxLength={4000} defaultValue={task?.note ?? dialog.draft?.note}/></label>
     </>}
     {dialog.type === "category" && <><label><Tag size={15}/> 이름<input name="name" required maxLength={40}/></label><label>색상<input type="color" name="color" defaultValue="#1d7567"/></label></>}
-    {dialog.type === "journal" && <><label>일기 내용<textarea name="text" maxLength={8000} rows={5} defaultValue={journal?.text}/></label><label>사진 첨부<input type="file" name="photo" accept="image/png,image/jpeg,image/webp,image/gif"/></label>{journal?.photo && <label className="inline"><input type="checkbox" name="removePhoto"/>기존 사진 제거</label>}</>}
+    {dialog.type === "journal" && <><label>일기 내용<textarea name="text" maxLength={8000} rows={5} defaultValue={journal?.text}/></label><label>사진 첨부<input type="file" name="photo" accept="image/png,image/jpeg,image/webp,image/gif"/><small>JPG, PNG, WebP, GIF · 최대 300KB</small></label>{journal?.photo && <label className="inline"><input type="checkbox" name="removePhoto"/>기존 사진 제거</label>}</>}
     {dialog.type === "settings" && !shared && <label>테마<select name="theme" defaultValue={theme}><option value="rose">로즈</option><option value="forest">포레스트</option><option value="indigo">인디고</option><option value="night">다크</option></select></label>}
     {dialog.type === "settings" && push && <PushSettings push={push}/>}
     {(error || inputError) && <p role="alert" className="error">{error || inputError}</p>}
@@ -586,6 +627,7 @@ function Editor({ dialog, setDialog, categories, day, journal, theme, logout, sh
       {task && <button type="button" disabled={busy} className="danger" onClick={() => { if (window.confirm("이 일정을 모두 삭제할까요?")) save({ kind: "task", key: task.key, patch: {}, remove: true }, true); }}>전체 삭제</button>}
       {task?.repeat !== undefined && task.repeat !== "none" && occurs(task, day) && <button type="button" disabled={busy} onClick={() => save({ kind: "task", key: task.key, patch: {}, toggle: "skip", date: day }, true)}>이 날짜만 제외</button>}
       {dialog.type === "journal" && journal && <button type="button" disabled={busy} className="danger" onClick={() => { if (window.confirm("일기를 삭제할까요?")) save({ kind: "journal", key: journal.key, patch: {}, remove: true }, true); }}>일기 삭제</button>}
+      {dialog.type === "settings" && import.meta.env.PROD && <a href="/third-party-licenses.txt" target="_blank" rel="noopener noreferrer">오픈소스 라이선스</a>}
       {dialog.type === "settings" && logout && <button type="button" onClick={logout}>로그아웃</button>}
       {!(dialog.type === "settings" && shared) && <button className="primary" disabled={busy}>저장</button>}
     </div>

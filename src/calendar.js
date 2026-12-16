@@ -27,10 +27,22 @@ export function occurs(task, key) {
   if (task.repeat === "yearly") return task.date.slice(5) === key.slice(5);
   return false;
 }
+export function titleMatcher(query) {
+  const clean = value => value.normalize("NFC").toLowerCase().replace(/\s+/g, "");
+  const needle = clean(query);
+  const initials = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+  const useInitials = /^[ㄱ-ㅎ]+$/.test(needle);
+  return title => {
+    if (!needle) return true;
+    const text = clean(title);
+    return text.includes(needle) || (useInitials && text.replace(/[가-힣]/g,
+      c => initials[Math.floor((c.charCodeAt(0) - 0xac00) / 588)]).includes(needle));
+  };
+}
 export function extractTime(title) {
-  const match = title.match(/(?:오전|오후)\s*\d{1,2}시(?:\s*\d{1,2}분)?|\b\d{1,2}:\d{2}\b/);
+  const match = title.match(/(?:오전|오후)\s*\d{1,2}시(?:\s*\d+분|\s*반(?=(?:에|부터|까지|쯤)?(?:$|[\s\p{P}])))?|(?:(?:오전|오후)\s*)?\b\d{1,2}:\d{2}\b/u);
   if (!match) return "";
-  const [hour, minute = 0] = match[0].match(/\d+/g).map(Number);
+  const [hour, minute = match[0].endsWith("반") ? 30 : 0] = match[0].match(/\d+/g).map(Number);
   const meridiem = /오[전후]/.test(match[0]);
   if (minute > 59 || (meridiem ? hour < 1 || hour > 12 : hour > 23)) return "";
   const normalized = meridiem ? hour % 12 + (match[0].includes("오후") ? 12 : 0) : hour;

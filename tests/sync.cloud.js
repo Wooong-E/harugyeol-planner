@@ -1,11 +1,12 @@
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+const password = randomUUID()+"Aa9!";
 
 async function login(page, email, signup) {
   await page.goto("/");
   if (signup) await page.getByRole("button", { name: "계정 만들기" }).click();
   await page.getByLabel("아이디").fill(email);
-  await page.getByLabel("비밀번호").fill("Local-Test-Password-81");
+  await page.getByLabel("비밀번호").fill(password);
   await page.getByRole("button", { name: signup ? "가입" : "로그인", exact: true }).click();
   await expect(page.getByRole("heading", { name: /캘린더/ })).toBeVisible();
 }
@@ -45,6 +46,7 @@ test("real Convex login, live updates in two browsers and invitation isolation",
   await expect(other.getByText("개인 토익 공부")).toHaveCount(0);
   await other.getByRole("button", { name: "공유 관리" }).click();
   await expect(other.getByLabel("이 캘린더 초대 코드")).toHaveCount(0);
+  pc.once("dialog",prompt=>prompt.accept());
   await pc.getByRole("button", { name: "새 초대 닫기" }).click();
   await expect(pc.getByLabel("이 캘린더 초대 코드")).toHaveCount(0);
   await expect(other.locator(".month-swipe").getByText("스터디 모임")).toBeVisible();

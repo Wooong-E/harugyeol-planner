@@ -1,5 +1,20 @@
 export const pushPublicKey = import.meta.env.VITE_PUSH_PUBLIC_KEY || "";
 
+export async function requestPushPermission(timeout = 30_000) {
+  if (Notification.permission === "granted") return;
+  let timer;
+  try {
+    const permission = await Promise.race([
+      Notification.requestPermission(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("권한 요청에 응답이 없어요. 기본 브라우저에서 사이트 알림 권한을 확인한 후 다시 시도해 주세요.")), timeout);
+      }),
+    ]);
+    if (permission === "denied") throw new Error("브라우저의 사이트 설정에서 알림을 허용해 주세요.");
+    if (permission !== "granted") throw new Error("알림 권한 요청이 취소됐어요. 다시 시도해 주세요.");
+  } finally { clearTimeout(timer); }
+}
+
 export function supportsPush() {
   return window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 }
@@ -18,8 +33,7 @@ export async function currentSubscription() {
   return registration ? await registration.pushManager.getSubscription() : null;
 }
 export async function enableSubscription(register) {
-  const permission = await Notification.requestPermission();
-  if (permission !== "granted") throw new Error("기기 설정에서 알림을 허용해 주세요.");
+  await requestPushPermission();
   const registration = await readyRegistration();
   const key = applicationKey(pushPublicKey);
   let subscription = await registration.pushManager.getSubscription();
@@ -28,7 +42,17 @@ export async function enableSubscription(register) {
     await subscription.unsubscribe();
     subscription = null;
   }
-  subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  if (!subscription) {
+    let timer;
+    try {
+      subscription = await Promise.race([
+        registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("기기 등록이 지연되고 있어요. 네트워크를 확인하고 다시 시도해 주세요.")), 25_000);
+        })
+      ]);
+    } finally { clearTimeout(timer); }
+  }
   const { endpoint, keys } = subscription.toJSON();
   try { await register({ endpoint, p256dh: keys.p256dh, auth: keys.auth }); }
   catch {

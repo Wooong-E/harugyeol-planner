@@ -11,6 +11,25 @@ vi.mock("@convex-dev/auth/server", async importOriginal => ({
 }));
 
 const modules = import.meta.glob("../convex/**/*.*s");
+test("calendar access, private journals and closing invitations", async () => {
+  const server = convexTest(schema, modules);
+  const [owner, member, other] = await Promise.all([1,2,3].map(async () => {
+    const id = await server.run(ctx => ctx.db.insert("users", {}));
+    return server.withIdentity({subject:id+"|test"});
+  }));
+  const invite = "12345678-1234-4abc-8abc-123456789abc";
+  const calendar = await owner.mutation(anyApi.calendars.create, {name:"예시", invite});
+  const record = {calendar,key:"one",kind:"task",patch:{title:"공유 일정"}};
+  await owner.mutation(anyApi.records.change,record);
+  await expect(other.query(anyApi.records.list,{calendar})).rejects.toThrow("접근");
+  await expect(other.mutation(anyApi.records.change,{...record,remove:true})).rejects.toThrow("접근");
+  await member.mutation(anyApi.calendars.join,{invite});
+  await expect(member.mutation(anyApi.records.change,{...record,kind:"journal"})).rejects.toThrow("공유");
+  await expect(member.mutation(anyApi.calendars.closeInvites,{calendar})).rejects.toThrow("소유자");
+  await owner.mutation(anyApi.calendars.closeInvites,{calendar});
+  await expect(other.mutation(anyApi.calendars.join,{invite})).rejects.toThrow("유효");
+  expect(await member.query(anyApi.records.list,{calendar})).toHaveLength(1);
+});
 test("account isolation and simultaneous completion updates", async () => {
   const server = convexTest(schema, modules);
   const pc = server.withIdentity({ subject: "alice|pc", tokenIdentifier: "session:pc" });
@@ -43,6 +62,10 @@ test("scheduled reminders respond to edits, completion, and deletion", async () 
   const jobs = () => server.run(ctx => ctx.db.query("pushJobs").collect());
   await pc.mutation(anyApi.records.change, record);
   expect((await jobs()).map(job => job.at)).toEqual([Date.parse(date + "T10:00Z")]);
+  const job = (await jobs())[0];
+  const delivery = await server.query(anyApi.push.delivery,{owner,record:job.record,date,at:job.at});
+  expect(delivery.devices).toHaveLength(1);
+  expect(delivery).not.toHaveProperty("title");
   await pc.mutation(anyApi.records.change, { ...record, patch: { time: "21:00" } });
   expect((await jobs()).map(job => job.at)).toEqual([Date.parse(date + "T11:00Z")]);
   await pc.mutation(anyApi.records.change, { ...record, patch: {}, toggle: "done", date });

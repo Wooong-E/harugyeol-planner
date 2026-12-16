@@ -11,8 +11,8 @@ export const send = internalAction({
     const publicKey = process.env.PUSH_PUBLIC_KEY;
     const privateKey = process.env.PUSH_PRIVATE_KEY;
     if (!publicKey || !privateKey) return;
-    const { devices, title, count } = await ctx.runQuery(internal.push.delivery, scope);
-    const payload = JSON.stringify({ tag, date: scope.date, title, count, test: !!scope.only });
+    const { devices, count } = await ctx.runQuery(internal.push.delivery, scope);
+    const payload = JSON.stringify({ tag, date: scope.date, count, test: !!scope.only });
     await Promise.all(devices.map(async device => {
       if (!validPushEndpoint(device.endpoint)) return;
       try {
