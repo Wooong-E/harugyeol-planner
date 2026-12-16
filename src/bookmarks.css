@@ -1,0 +1,14 @@
+.mark-icon,.trail button {color:var(--accent);min-height:44px;min-width:44px}
+.trail {background:var(--soft);border-radius:14px;padding:10px 14px;margin:8px 0;overflow-wrap:anywhere;line-height:1.55;font-size:.9rem}
+.trail summary {cursor:pointer;color:var(--accent);padding:8px 0}
+.trail .resume-line {display:flex;gap:8px;align-items:center;width:100%;text-align:left}
+.resume-line svg {flex:none}
+.resume-line span {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0}
+.agenda .review {margin:12px}
+.review .panelhead {min-height:44px;padding:0;border:0}
+.totals {display:flex;padding:14px 0;text-align:center}
+.totals div {flex:1}
+.totals strong {display:block;color:var(--accent);font-size:1.5rem}
+.totals div+div {border-left:1px solid var(--line)}
+
+@media(max-width:800px){html{scroll-padding-bottom:calc(84px + env(safe-area-inset-bottom))}.workspace>.trail{max-height:22dvh;overflow:auto;flex:none}}

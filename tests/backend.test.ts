@@ -126,3 +126,21 @@ test("reorder and placement are account scoped and moving a recurring instance l
   expect(records.find(row => row.key.endsWith("1adf"))).toMatchObject({ date: to, time: "20:00", remind: "0", done: [to] });
   expect(records.find(row => row.kind === "dayOrder").keys).toEqual(["series"]);
 });
+
+test("private bookmark history and copy isolation", async () => {
+  const server = convexTest(schema,modules);
+  const owner = server.withIdentity({subject:"owner|test"});
+  const other = server.withIdentity({subject:"other|test"});
+  const task = {key:"one",kind:"task",patch:{title:"work",date:"2026-12-17"}};
+  await owner.mutation(anyApi.records.change,task);
+  const save = {...task,patch:{},bookmark:{op:"save",text:"next",expected:0}};
+  await expect(other.mutation(anyApi.records.change,save)).rejects.toThrow();
+  await owner.mutation(anyApi.records.change,save);
+  await expect(owner.mutation(anyApi.records.change,save)).rejects.toThrow();
+  const move = {key:"one",newKey:"12345678-1234-4abc-8abc-123456789abc",from:"2026-12-17",to:"2026-12-18"};
+  await owner.mutation(anyApi.records.place,{...move,mode:"copy"});
+  await owner.mutation(anyApi.records.place,{...move,mode:"move"});
+  const rows = await owner.query(anyApi.records.list,{});
+  expect(rows.find((r:any)=>r.key==="one").marks[0].text).toBe("next");
+  expect(rows.find((r:any)=>r.key===move.newKey).marks).toBeUndefined();
+});

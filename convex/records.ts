@@ -1,3 +1,4 @@
+import { updateProgress } from "./bookmarks";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
@@ -25,8 +26,8 @@ export const list = query({
 });
 
 export const change = mutation({
-  args: { calendar: v.optional(v.id("calendars")), key: v.string(), kind: v.union(v.literal("task"), v.literal("category"), v.literal("journal"), v.literal("settings")), patch: v.any(), remove: v.optional(v.boolean()), toggle: v.optional(v.union(v.literal("done"), v.literal("skip"))), date: v.optional(v.string()) },
-  handler: async (ctx, { calendar, key, kind, patch, remove, toggle, date }) => {
+  args: { calendar: v.optional(v.id("calendars")), key: v.string(), kind: v.union(v.literal("task"), v.literal("category"), v.literal("journal"), v.literal("settings")), patch: v.any(), bookmark: v.optional(v.object({ op: v.union(v.literal("save"), v.literal("clear"), v.literal("resume")), expected: v.number(), text: v.optional(v.string()) })), remove: v.optional(v.boolean()), toggle: v.optional(v.union(v.literal("done"), v.literal("skip"))), date: v.optional(v.string()) },
+  handler: async (ctx, { calendar, key, kind, patch, bookmark, remove, toggle, date }) => {
     const owner = await scope(ctx, calendar);
     if (calendar && kind !== "task" && kind !== "category") throw new Error("일정과 카테고리만 공유할 수 있습니다.");
     if (!key || key.length > 100) throw new Error("잘못된 항목 번호입니다.");
@@ -36,6 +37,7 @@ export const change = mutation({
     }
     const row = await ctx.db.query("records").withIndex("by_owner_key", q => q.eq("owner", owner).eq("key", key)).unique();
     if (row && row.kind !== kind) throw new Error("잘못된 항목 유형입니다.");
+    if (bookmark && (calendar || kind !== "task" || !row || remove || toggle || Object.keys(patch).length)) throw new Error("개인 일정의 책갈피만 변경할 수 있어요.");
     if (remove) {
       if (row) {
         await ctx.db.delete(row._id);
@@ -51,12 +53,13 @@ export const change = mutation({
       if (!values.includes(date) && values.length >= 5000) throw new Error("반복 기록이 너무 많습니다.");
       data[toggle] = values.includes(date) ? values.filter(value => value !== date) : [...values, date];
     }
+    if (kind === "task" && !calendar) updateProgress(data, bookmark, toggle === "done");
     let id: Id<"records">;
     if (row) {
       await ctx.db.patch(row._id, { data });
       id = row._id;
     } else id = await ctx.db.insert("records", { owner, key, kind, data });
-    if (kind === "task" && !calendar) await syncReminder(ctx, id);
+    if (kind === "task" && !calendar && !bookmark) await syncReminder(ctx, id);
   },
 });
 export const reorderDay = mutation({
@@ -83,7 +86,7 @@ export const place = mutation({
     if (!row || row.kind !== "task") throw new Error("일정을 찾을 수 없어요.");
     const { placed, replace, source } = placeTask(row.data, from, to, mode);
     if (source || replace) {
-      await ctx.db.patch(row._id, { data: source ?? placed });
+      await ctx.db.patch(row._id, { data: source ?? { ...row.data, ...placed } });
       if (!calendar) await syncReminder(ctx, row._id);
     }
     if (!replace) {
